@@ -23,7 +23,7 @@
 ###
 
 ################################################################################
-# AgentSelfHeal.sh
+# AgentSelfHeal.sh - A.S.H. (Agent Self-Heal); the default mascot is Agent ASH
 #
 # Purpose:
 #   Keep the apps a Mac must have to be compliant (EDR, VPN, DLP, MDM agents)
@@ -250,7 +250,7 @@ app_problems() {
 }
 # <<< shared with ExtensionAttributes/AgentHealth <<<
 
-PERSONA_NAME="$(pref PersonaName "Agent Self-Heal")"
+PERSONA_NAME="$(pref PersonaName "A.S.H.")"
 PERSONA_ICON="$(pref PersonaIcon "$DEFAULT_ICON")"
 TEAM_NAME="$(pref TeamName "IT")"
 SUPPORT_URL="$(pref SupportURL)"

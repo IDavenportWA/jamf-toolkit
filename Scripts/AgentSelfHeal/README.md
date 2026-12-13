@@ -1,8 +1,10 @@
-<p align="center"><img src="images/agent-self-heal-wordmark.png" alt="Agent Self-Heal" width="560"></p>
+<p align="center"><img src="images/ash-banner.png" alt="A.S.H. Agent Self-Heal" width="760"></p>
+
+<p align="center"><b>A.S.H.</b> runs on <b>W.R.E.N.C.H.</b>: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
 
 **Keeps the apps a Mac must have (EDR, VPN, DLP, MDM agents) installed, running and current, and only opens a ticket once the automation has run out of moves.**
 
-A security agent that is installed but stopped, unlicensed or two versions behind still looks fine in a software inventory report. Agent Self-Heal checks what actually matters, repairs what it can on its own, tells the user in plain words, and hands the rest to the service desk with the details already filled in. It came out of compliance work that took a fleet from 82% to 98% compliant.
+A security agent that is installed but stopped, unlicensed or two versions behind still looks fine in a software inventory report. ASH (Agent Self-Heal) checks what actually matters, repairs what it can on its own, tells the user in plain words, and hands the rest to the service desk with the details already filled in. It came out of compliance work that took a fleet from 82% to 98% compliant.
 
 Everything is set in one configuration profile, the way [App Auto-Patch](https://github.com/App-Auto-Patch/App-Auto-Patch) is configured: which apps are required, how to check and repair each one, how long users can put a reinstall off, the compliance deadline, and who the user hears from.
 
@@ -10,11 +12,15 @@ Everything is set in one configuration profile, the way [App Auto-Patch](https:/
 
 ---
 
-## Every agent is a self-heal agent, with your name on it
+## Meet Agent ASH, then make him yours
 
-The agent is a persona, and the persona is yours to theme. Out of the box it's **Agent Self-Heal**. A service desk can rename it, give it their own icon and point it at their own support channels, so users meet "Agent Patch from the Contoso Service Desk" instead of a generic IT pop-up.
+<img src="images/agent-self-heal.png" alt="Agent ASH" width="120" align="right">
 
-| Default | Themed: Agent Patch (ServiceNow) | Themed: Agent Fixit (Jira) |
+The app is **A.S.H.**, and so is the name on every pop-up. Its mascot is **Agent ASH**, which makes him Agent Agent Self-Heal. We know.
+
+The mascot is the part you theme. Give him your company's name, nickname and mascot with `PersonaName` and `PersonaIcon` (a duck in a hard hat, a whale with a wrench, whatever your users will recognise), and point him at your own support channels. The pop-up layout never changes, so users always know who's talking: they just meet "Agent Patch from the Contoso Service Desk" instead of a generic IT pop-up.
+
+| Default: A.S.H. | Themed: Agent Patch (ServiceNow) | Themed: Agent Fixit (Jira) |
 |---|---|---|
 | <img src="images/fixed.png" width="280"> | <img src="images/persona-agent-patch.png" width="280"> | <img src="images/persona-agent-fixit.png" width="280"> |
 
@@ -85,8 +91,8 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 
 | Key | Default | Purpose |
 |---|---|---|
-| `PersonaName` | `Agent Self-Heal` | Pop-up title |
-| `PersonaIcon` | the agent logo | URL, file path or `SF=symbol,colour=#hex` |
+| `PersonaName` | `A.S.H.` | The mascot's name: pop-up title |
+| `PersonaIcon` | the Agent ASH icon | The mascot's picture: URL, file path or `SF=symbol,colour=#hex` |
 | `TeamName` | `IT` | "The Contoso Service Desk has the details" |
 | `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button |
 | `SupportChatURL` | | Slack or Teams channel link |
@@ -114,8 +120,8 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 ### Escalation payload (`json`)
 
 ```json
-{"text":"Agent Self-Heal: Zscaler is still broken on MBP-0142 (C02XXXXXXXX) after 3 repair runs, day 4. Problems: not connected",
- "persona":"Agent Self-Heal","app":"Zscaler","serial":"C02XXXXXXXX","computer":"MBP-0142",
+{"text":"A.S.H.: Zscaler is still broken on MBP-0142 (C02XXXXXXXX) after 3 repair runs, day 4. Problems: not connected",
+ "persona":"A.S.H.","app":"Zscaler","serial":"C02XXXXXXXX","computer":"MBP-0142",
  "failedRuns":3,"day":4,"overdue":false,"problems":"not connected"}
 ```
 
