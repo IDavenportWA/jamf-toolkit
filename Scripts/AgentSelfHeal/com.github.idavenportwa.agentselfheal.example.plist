@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Who the user hears from. Theme it per organisation. -->
+  <key>PersonaName</key><string>Agent Patch</string>
+  <key>PersonaIcon</key><string>https://your-instance.jamfcloud.com/api/v1/branding-images/download/1</string>
+  <key>TeamName</key><string>the Contoso Service Desk</string>
+  <key>Notify</key><true/>
+
+  <!-- How users reach the support team. Each one that is set appears on the
+       "couldn't fix" and overdue pop-ups; SupportURL also gets a button. -->
+  <key>SupportURL</key><string>https://contoso.service-now.com/sp</string>
+  <key>SupportChatURL</key><string>https://teams.microsoft.com/l/channel/REPLACE-ME</string>
+  <key>SupportPhone</key><string>+1 (555) 010-0199</string>
+  <key>SupportEmail</key><string>servicedesk@contoso.com</string>
+
+  <!-- Pop-up timing. Plain notices ("I fixed it") close by themselves after
+       NoticeTimeoutSeconds; 0 keeps them until clicked. The "I couldn't fix it"
+       notice stays until clicked while EscalationNeedsClick is true. -->
+  <key>NoticeTimeoutSeconds</key><integer>60</integer>
+  <key>EscalationNeedsClick</key><true/>
+
+  <!-- Compliance deadline. An app broken for more than ComplianceDays (also
+       settable per app) is overdue: red banner, louder sound, a second
+       escalation, and a reminder at most every OverdueReminderHours. -->
+  <key>ComplianceDays</key><integer>14</integer>
+  <key>OverdueReminderHours</key><integer>24</integer>
+  <key>OverdueNote</key><string>Access to company apps may be blocked until it's fixed.</string>
+  <key>WarningSound</key><string>/System/Library/Sounds/Funk.aiff</string>
+  <key>OverdueSound</key><string>/System/Library/Sounds/Sosumi.aiff</string>
+
+  <!-- Hard time limits, so a hung agent can't hang the policy or recon. -->
+  <key>CheckTimeoutSeconds</key><integer>30</integer>
+  <key>InstallTimeoutSeconds</key><integer>1800</integer>
+
+  <!-- When and where to escalate. -->
+  <key>MaxFailures</key><integer>3</integer>
+  <key>WebhookURL</key><string>https://prod-00.westus.logic.azure.com/workflows/REPLACE-ME</string>
+  <!-- json (default: raw fields plus a "text" line, also fine for Slack),
+       slack, or teams (an Adaptive Card for a Teams Workflows webhook) -->
+  <key>WebhookFormat</key><string>json</string>
+
+  <!-- Reinstall prompts, for apps with PromptBeforeReinstall. A prompt that
+       times out counts as a deferral; at zero left it reinstalls without asking. -->
+  <key>DeferralLimit</key><integer>3</integer>
+  <key>PromptTimeoutSeconds</key><integer>300</integer>
+
+  <!-- The apps this Mac must have to be compliant. Per app:
+       Name            shown to the user and in the webhook
+       Path            must exist, or the app is "not installed"
+       ProcessName     optional, must be running (pgrep -x)
+       Checks          optional, each Command must exit 0 or its Label is reported
+       VersionCommand  optional, prints the version (else read from Path's Info.plist)
+       MinimumVersion  optional
+       RestartCommand  optional, repair rung 1
+       InstallTrigger  optional, Jamf custom trigger, repair rung 2
+       PromptBeforeReinstall  optional, ask the user before rung 2
+       Icon            optional, shown when the app isn't installed (the
+                       installed app's own icon wins); a Self Service icon URL
+       ComplianceDays  optional, overrides the global deadline for this app
+       ID              optional, state key if two apps share a name -->
+  <key>RequiredApps</key>
+  <array>
+    <dict>
+      <key>Name</key><string>CrowdStrike Falcon</string>
+      <key>Path</key><string>/Applications/Falcon.app/Contents/Resources/falconctl</string>
+      <key>VersionCommand</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | awk -F': *' 'tolower($1) ~ /^[[:space:]]*version$/ {print $2; exit}'</string>
+      <key>MinimumVersion</key><string>7.0</string>
+      <key>Checks</key>
+      <array>
+        <dict>
+          <key>Label</key><string>not running</string>
+          <key>Command</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | grep -qiE 'sensor operational:[[:space:]]*true'</string>
+        </dict>
+        <dict>
+          <key>Label</key><string>not licensed</string>
+          <key>Command</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | grep -qiE 'agentID:[[:space:]]*[0-9a-f-]{8,}'</string>
+        </dict>
+      </array>
+      <key>RestartCommand</key><string>/Applications/Falcon.app/Contents/Resources/falconctl load</string>
+      <key>InstallTrigger</key><string>install-falcon</string>
+    </dict>
+    <dict>
+      <key>Name</key><string>Microsoft Defender</string>
+      <key>Path</key><string>/Applications/Microsoft Defender.app</string>
+      <key>MinimumVersion</key><string>101.24</string>
+      <key>Checks</key>
+      <array>
+        <dict>
+          <key>Label</key><string>reports unhealthy</string>
+          <key>Command</key><string>/usr/local/bin/mdatp health --field healthy | grep -q true</string>
+        </dict>
+        <dict>
+          <key>Label</key><string>not licensed</string>
+          <key>Command</key><string>/usr/local/bin/mdatp health --field licensed | grep -q true</string>
+        </dict>
+      </array>
+      <key>InstallTrigger</key><string>install-defender</string>
+    </dict>
+    <dict>
+      <key>Name</key><string>Zscaler</string>
+      <key>Path</key><string>/Applications/Zscaler/Zscaler.app</string>
+      <key>ProcessName</key><string>Zscaler</string>
+      <key>RestartCommand</key><string>/usr/bin/open -a /Applications/Zscaler/Zscaler.app</string>
+      <key>InstallTrigger</key><string>install-zscaler</string>
+      <key>PromptBeforeReinstall</key><true/>
+    </dict>
+  </array>
+</dict>
+</plist>

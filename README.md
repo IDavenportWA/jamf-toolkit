@@ -1,5 +1,7 @@
 # Jamf Toolkit
 
+[![lint](https://github.com/IDavenportWA/jamf-toolkit/actions/workflows/lint.yml/badge.svg)](https://github.com/IDavenportWA/jamf-toolkit/actions/workflows/lint.yml)
+
 Production-tested scripts, Extension Attributes, and configuration profiles for Jamf Pro administration, written for real enterprise macOS fleets.
 
 These tools come from managing macOS fleets from 300 to 2,800+ endpoints. They prioritize safety, reliability, clear logging, and real-world fleet operations over cleverness — the way production tooling should be built.
@@ -32,6 +34,7 @@ Policy-attached and Self Service scripts.
 
 | Script | Purpose |
 |---|---|
+| [AgentSelfHeal](Scripts/AgentSelfHeal) | Keeps required apps (EDR, VPN, DLP) healthy: restart, then reinstall, then escalate once, with a compliance deadline and a themeable persona. Configured by profile, App Auto-Patch style |
 | [ForcePlatformSSO](Scripts/ForcePlatformSSO) | Detects Macs that never completed Platform SSO registration and re-prompts the user via swiftDialog — closes the enrollment gap left by Apple's user-initiated flow |
 | [RestartMac](Scripts/RestartMac) | Restart prompting that escalates on uptime: silent under 7 days, deferrable to 13, forced at 14+ |
 | [ReconPlusPolicy](Scripts/ReconPlusPolicy) | Runs recon and policy with live output in a single swiftDialog window |
@@ -54,6 +57,8 @@ Inventory collection — endpoint visibility, software inventory, and verificati
 
 | Extension Attribute | Purpose |
 |---|---|
+| [AgentHealth](ExtensionAttributes/AgentHealth) | Whether every required app is installed, running and current, not just present, and whether it is past the compliance deadline. The self-heal queue |
+| [AIAppInventory](ExtensionAttributes/AIAppInventory) | Every AI app, agentic coding CLI and local-model runtime, with versions. The count an AI allowlist starts from |
 | [SecureTokenUsers](ExtensionAttributes/SecureTokenUsers) | Which accounts can actually unlock a FileVault volume — the state FileVault depends on and inventory does not expose |
 | [AppAutoPatchStatus](ExtensionAttributes/AppAutoPatchStatus) | App Auto-Patch results per title, split into successes and failures |
 | [PrivilegeElevationReasons](ExtensionAttributes/PrivilegeElevationReasons) | The last five admin elevation justifications from Jamf Connect |
@@ -88,6 +93,8 @@ Several of these are designed as pairs — a control that enforces something, an
 | FileVault enforcement | [SecureTokenUsers](ExtensionAttributes/SecureTokenUsers) |
 | App Auto-Patch | [AppAutoPatchStatus](ExtensionAttributes/AppAutoPatchStatus) |
 | [RestartMac](Scripts/RestartMac) | [SystemUptime](ExtensionAttributes/SystemUptime) |
+| [AgentSelfHeal](Scripts/AgentSelfHeal) | [AgentHealth](ExtensionAttributes/AgentHealth) |
+| AI app allowlist | [AIAppInventory](ExtensionAttributes/AIAppInventory) |
 
 ---
 
