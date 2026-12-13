@@ -50,27 +50,71 @@ It's **off until you switch it on**, with one of two on/off flags at the top of 
 | `APP_REPORTS_SELF_SERVICE` | `AppReportsSelfService` | Only when A.S.H. is opened from **Self Service** (a policy with `$5 = selfservice`) |
 | `APP_REPORTS_EVERYWHERE` | `AppReportsEverywhere` | Self Service as above, **and** every A.S.H. pop-up gets a **Report an app** button, which runs the Self Service policy through its custom trigger (`SelfServiceTrigger`, default `ash-report`) |
 
-| | | | |
-|---|---|---|---|
-| <img src="images/self-service-apps.png" width="220"> | <img src="images/self-service-fixes.png" width="220"> | <img src="images/self-service-result.png" width="220"> | <img src="images/report-an-app.png" width="220"> |
-| Pick the app (only installed ones are listed, plus **This Mac**) | Pick the problem | A.S.H. fixes it and says what to do next | With `APP_REPORTS_EVERYWHERE` on, the button on every pop-up |
+### 1. It checks the whole Mac first
 
-What it can fix:
+Opening A.S.H. from Self Service starts with a scan behind a progress bar: every required app, plus the Mac basics (Wi-Fi and internet, free disk space, last restart, macOS updates, stuck printers). **Only what needs attention is listed**, with a count of the checks that passed. **Fix them** repairs each one in place and re-checks it; anything still broken goes to IT with one click. All clear? It says so and offers **Report an app**.
 
-- **Apps on your list** (`SelfServiceApps`): camera or microphone not working (resets that app's camera and mic permissions, restarts the camera and sound services), screen sharing blank or blocked, running slow or stuck signing in (clears the caches you list), still broken (reinstalls it through its Jamf policy), plus any `CustomFixes` you add.
-- **Any other app, with Browse:** a Finder window opens on Applications and the user picks the app. Only fixes that are safe for any app are offered:
-  - **Camera or mic not working:** checks FileVault is on, the camera isn't blocked by a profile, and the app isn't blocked from the camera, microphone or screen recording, then resets its camera and mic access so macOS asks again
-  - **Quit and reopen it**
-  - **Clear its cache and cookies:** only the folders named after the app's own bundle ID
-  - **Update or reinstall it:** App Store apps open App Store updates; others run `BrowseInstallTrigger` if a Jamf policy has it
-- **This Mac:** no camera or sound in any app, websites or VPN won't connect (DNS flush and DHCP renew), printing stuck, a privacy and security check, and "check my security apps", which runs the whole W.R.E.N.C.H. pass on demand and reports back.
-- **Magic reboot,** on every list: refreshes network caches, restarts the camera and sound services, clears stuck print jobs, then restarts the Mac. A one-click restart for users who don't restart often. Apps are asked to quit first, so nothing unsaved is lost.
-- **Something else:** opens a ticket at `SupportURL`, with the app's name filled in if the URL has `{app}` in it.
+| | |
+|---|---|
+| <img src="images/scan-results.png" width="420"> | <img src="images/scan-fixed.png" width="420"> |
+| 4 of 9 checks need attention; the 5 that passed aren't listed | After **Fix them**: fixed, still broken, and what's left for the user. **Magic reboot** shows when the Mac hasn't restarted in `RestartAfterDays` |
+
+### 2. Or the user says what's wrong
+
+Pick the app and the problem, or type it. A.S.H. then climbs a **fix ladder**: one fix at a time, quickest first, asking "Is it working now?" after each. "Yes" ends it and teaches A.S.H. which fix worked (it tries that one first next time). "Still broken" moves to the next rung. When the ladder runs out, **Get help** sends IT the app, the problem and every fix that was tried, so the user doesn't have to explain it again.
 
 | | | |
 |---|---|---|
-| <img src="images/browse-finder.png" width="290"> | <img src="images/browse-fixes.png" width="290"> | <img src="images/magic-reboot.png" width="290"> |
-| Browse: pick any app in Finder | The fixes for an app that isn't on the list | Magic reboot asks before it restarts |
+| <img src="images/self-service-apps.png" width="290"> | <img src="images/self-service-fixes.png" width="290"> | <img src="images/teams-ask.png" width="290"> |
+| Pick the app (only installed ones, plus **This Mac**, **Browse** and **Something else**) | Pick the problem | One fix at a time, then "Is it working now?" |
+| <img src="images/type-box.png" width="290"> | <img src="images/mouse-ask.png" width="290"> | <img src="images/teams-help.png" width="290"> |
+| **Something else: type it** in the user's own words | "my mouse stopped working" restarts Bluetooth | Out of fixes: everything tried goes to IT |
+
+The ladders:
+
+| Problem | Rungs, in order (the one that fixed it most often moves to the top) |
+|---|---|
+| Won't open, keeps quitting, slow or freezing | Quit and reopen it, clear its cache, your `CustomFixes`, update or reinstall it |
+| Can't sign in | Clear its cache, quit and reopen it, your `CustomFixes`, update or reinstall it |
+| Camera or microphone | Privacy check (FileVault, profile blocks, the app's camera, mic and screen recording access), restart the camera and sound services, quit and reopen it |
+| Screen sharing blank or blocked | Reset its screen sharing access, quit and reopen it |
+| Needs an update | Update or reinstall it (App Store apps open App Store updates; others run the app's Jamf policy) |
+| This Mac | No camera or sound, websites or VPN won't connect (DNS flush and DHCP renew), printing stuck, privacy and security check, Magic reboot |
+
+### 3. Typing it: everyday words, mapped to fixes
+
+The type box understands how people describe problems. A built-in catalog of about 1,100 everyday words, phrases and common misspellings ("mouse", "keybaord", "wifi keeps dropping", "cant hear anyone", "printer jammed", "beachball") maps each one to a problem A.S.H. can act on. Words one typo away still match. If the user names an app ("Teams won't open"), that app's ladder runs.
+
+| They type about... | A.S.H. does |
+|---|---|
+| Mouse, keyboard, trackpad, AirPods, headset | Restarts Bluetooth |
+| Wi-Fi, internet, VPN, websites | DNS flush and DHCP renew |
+| Printer, scanner, paper jam | Clears the user's stuck print jobs |
+| Sound, mic, camera | Restarts the camera and sound services |
+| Monitor, dock, HDMI, projector | Opens Displays settings with what to try |
+| Battery, charger | Opens Battery settings |
+| Disk full, out of space | Opens Storage settings |
+| macOS update | Opens Software Update |
+| Slow, freezing, beachball | Offers a Magic reboot |
+| Password, locked out, MFA | Straight to IT: A.S.H. never touches credentials |
+| Anything else | "I'm not sure how to fix that one" and **Get help** |
+
+Device names ("mouse", "printer") outweigh symptom words ("disconnecting"), so "my AirPods keep disconnecting" lands on Bluetooth, not Wi-Fi. Every phrase is written to the [issue log](#issue-log) with the topic it matched, so the ones marked `unmatched` show which words to add next. Add your own in the profile:
+
+- `Keywords`: a dictionary of word or phrase to topic, e.g. `"sharepoint": "Network"`
+- `KeywordCatalogPath`: a file with one `word<TAB>topic[<TAB>weight]` per line, for a long list
+
+Topics: `Bluetooth`, `Network`, `Printing`, `AV`, `Display`, `Battery`, `Storage`, `Updates`, `Slow`, `SignIn`, `WontOpen`, `Screen`.
+
+### Also on the lists
+
+- **Browse:** a Finder window opens on Applications for an app that isn't listed. Only fixes that are safe for any app are offered, cache clearing only touches folders named after the app's own bundle ID, and `BrowseInstallTrigger` only fires for a code-signed app in `/Applications`.
+- **Magic reboot:** refreshes network caches, restarts the camera and sound services, clears stuck print jobs, then restarts the Mac the normal way, so apps ask to save. A one-click restart for users who don't restart often.
+
+| | |
+|---|---|
+| <img src="images/browse-finder.png" width="420"> | <img src="images/magic-reboot.png" width="420"> |
+| Browse: pick any app in Finder | Magic reboot asks before it restarts |
 
 Zoom, Microsoft Teams, Slack and Google Chrome are built in. Fixes that restart an app ask it to quit first (the picker warns the user to save), and every choice is logged and counted in the state file.
 
@@ -136,7 +180,7 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 | `PersonaName` | `Agent Self-Heal` | The mascot's name: pop-up title |
 | `PersonaIcon` | the Agent ASH icon | The mascot's picture: URL, file path or `SF=symbol,colour=#hex` |
 | `TeamName` | `IT` | "The Contoso Service Desk has the details" |
-| `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button. `{app}` is replaced with the app's name |
+| `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button. `{app}` is replaced with the app's name, `{details}` with the problem and every fix tried (Self Service **Get help**) |
 | `SupportChatURL` | | Slack or Teams channel link |
 | `SupportPhone` / `SupportEmail` | | Shown when set |
 | `OverdueNote` | "Access to company apps may be blocked until it's fixed." | Second line of the overdue pop-up |
@@ -173,7 +217,33 @@ Off by default. See [Users can report an app too](#users-can-report-an-app-too-o
 | `BrowseInstallTrigger` | | Jamf trigger for updating a browsed app; `{bundleid}` is filled in. Blank = Update tells the user to contact IT (App Store apps always open App Store updates) |
 | `MagicReboot` | `true` | Magic reboot on every list |
 | `SelfServiceApps` | Zoom, Teams, Slack, Chrome | Array, one dictionary per app: `Name`, `Path`, `BundleID`, `ProcessName`, `InstallTrigger`, `CachePaths` (relative to the user's home, inside `~/Library` only), `CustomFixes` |
-| `CustomFixes` | | Per app, an array of `Label`, `Command`, `RunAsUser`, `QuitFirst`, `DoneMessage` |
+| `CustomFixes` | | Per app, an array of `Label`, `Command`, `RunAsUser`, `QuitFirst`, `DoneMessage`. They join that app's fix ladders, before Update |
+| `SelfServiceScan` | `true` | Scan the whole Mac first and list only what needs attention |
+| `InternetCheckURL` | `https://captive.apple.com/hotspot-detect.html` | The scan's internet check |
+| `MinFreeGB` | `15` | Less free space than this is flagged |
+| `RestartAfterDays` | `7` | Longer without a restart is flagged, and Magic reboot is offered |
+| `Keywords` | | Dictionary, word or phrase to topic, added to the built-in catalog for the type box |
+| `KeywordCatalogPath` | | File of `word<TAB>topic[<TAB>weight]` lines, added to the catalog |
+
+### Issue log
+
+Every repair, scan fix and Self Service ladder writes one line to `/Library/Management/AgentSelfHeal/issues.jsonl` (root only, last 2,000 lines kept): what was wrong, each fix tried and its result, and how it ended. A.S.H. reads it to put the fix that works most often first. Sent to a webhook, it becomes a fleet-wide record of what breaks and what fixes it: a dashboard, a list of keywords to add, or training data for an AI helpdesk.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `IssueLog` | `true` | Write the log |
+| `IssueWebhookURL` | | HTTPS endpoint that gets each line as it's written (Splunk HEC, an Azure Function, a Google Sheet script...) |
+
+```json
+{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.4.0","source":"selfservice","app":"Microsoft Teams",
+ "bundleId":"com.microsoft.teams2","appVersion":"26334.2006.5488.1498","symptom":"Teams won't open",
+ "typed":"Teams won't open","topic":"WontOpen",
+ "steps":[{"step":"Relaunch","result":"no_change"},{"step":"ClearCache","result":"no_change"},{"step":"Update","result":"no_change"}],
+ "outcome":"still_broken","resolvedBy":"","userConfirmed":false,"secs":6,
+ "os":"27.2.1","model":"MacBookPro18,4","arch":"arm64","device":"b9039df0a3c45a1f"}
+```
+
+Privacy: no user name, serial or computer name. `device` is a one-way hash of the serial, so repeat problems on one Mac can be grouped without saying which Mac. Typed text is kept (it's what the catalog learns from), but email addresses and long numbers are masked first. `source` is `auto` (automatic repair), `selfservice` or `selfservice-scan`; `outcome` is `fixed`, `still_broken`, `escalated`, `deferred`, `needs_user`, `restarted` or `cancelled`.
 
 ### Escalation payload (`json`)
 

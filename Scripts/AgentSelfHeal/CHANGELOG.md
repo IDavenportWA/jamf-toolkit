@@ -6,6 +6,22 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-13
+
+### Added
+
+- **Self Service scan.** Opening A.S.H. from Self Service checks every required app and the Mac basics (Wi-Fi and internet, free space, last restart, macOS updates, stuck printers) behind a progress bar, then lists only what needs attention. **Fix them** repairs each one in place and re-checks it. Turn off with `SelfServiceScan`.
+- **Fix ladders.** Picking an app and a problem now runs one fix at a time, quickest first, and asks "Is it working now?" after each. When nothing works, **Get help** sends IT the problem and every fix tried, and a ticket link can include them with `{details}`.
+- **Type it yourself.** "Something else: type it" on the app and problem lists. A built-in catalog of about 1,100 everyday words, phrases and misspellings maps what users type to a fix ("my mouse stopped working" restarts Bluetooth). Add words with `Keywords` or `KeywordCatalogPath`.
+- New Mac fixes: restart Bluetooth, and open Displays, Battery, Storage or Software Update settings with what to try.
+- **Issue log.** One JSON line per problem with every fix tried and the outcome, in `issues.jsonl` and optionally sent to `IssueWebhookURL`. No user name, serial or computer name. A.S.H. uses it to try the fix that works most often first.
+- New keys: `SelfServiceScan`, `InternetCheckURL`, `MinFreeGB`, `RestartAfterDays`, `Keywords`, `KeywordCatalogPath`, `IssueLog`, `IssueWebhookURL`.
+
+### Changed
+
+- The Self Service fix menu is replaced by the fix ladders. `CustomFixes` join the ladder for their app, before Update.
+- "Something else" opens the type box instead of going straight to a ticket.
+
 ## [1.3.1] - 2026-12-13
 
 ### Security
@@ -72,7 +88,8 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 - Required apps, repair rules, deferrals and the persona, all from one configuration profile. Ships with a CrowdStrike Falcon default.
 
-[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.3.1...HEAD
+[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.4.0...HEAD
+[1.4.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.3.1...ash-v1.4.0
 [1.3.1]: https://github.com/IDavenportWA/jamf-toolkit/releases/tag/ash-v1.3.1
 [1.3.0]: https://github.com/IDavenportWA/jamf-toolkit/blob/abe1a89/Scripts/AgentSelfHeal/AgentSelfHeal.sh
 [1.2.0]: https://github.com/IDavenportWA/jamf-toolkit/blob/d1a1bcf/Scripts/AgentSelfHeal/AgentSelfHeal.sh

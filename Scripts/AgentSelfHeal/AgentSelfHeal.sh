@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.3.1
+#                   Version : 1.4.0
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -20,12 +20,20 @@
 #        off by default): pick an app, or Browse for any app, then a fix.
 #        Privacy check, cache and cookies, Magic reboot, pre-filled tickets.
 #   1.3.1: Security and loophole fixes from review. See CHANGELOG.md.
+#   1.4.0: Self Service runs W.R.E.N.C.H. for the user: a scan of the
+#          required apps and the Mac basics with one Fix button, and a fix
+#          ladder per reported problem that checks with the user after each
+#          step. Every issue goes to a JSON issue log (what was wrong, what
+#          was tried, what fixed it); the step that fixed an app most often
+#          is tried first. "Something else: type it" maps everyday words
+#          (about 1,100, misspellings included) to a fix.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
-#     $5  (optional) "selfservice" for the Self Service troubleshooter: the
-#         user picks an app and a problem, and gets the matching fix. Off
-#         until APP_REPORTS_SELF_SERVICE or APP_REPORTS_EVERYWHERE is on.
+#     $5  (optional) "selfservice" for the Self Service troubleshooter: a
+#         scan of the Mac, then the user picks an app and what's wrong, and
+#         gets a fix ladder. Off until APP_REPORTS_SELF_SERVICE or
+#         APP_REPORTS_EVERYWHERE is on.
 #
 ###
 
@@ -64,7 +72,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 autoload -Uz is-at-least
 
 SCRIPT_NAME="AgentSelfHeal"
-ASH_VERSION="1.3.1"
+ASH_VERSION="1.4.0"
 DOMAIN="com.github.idavenportwa.agentselfheal"
 LOG_FILE="/var/log/${SCRIPT_NAME}.log"
 STATE_DIR="/Library/Management/${SCRIPT_NAME}"
@@ -307,6 +315,15 @@ SS_TRIGGER="$(pref SelfServiceTrigger "ash-report")"
 BROWSE_ON="$(pref AppReportsBrowse true)"
 BROWSE_TRIGGER="$(pref BrowseInstallTrigger)"
 MAGIC_REBOOT="$(pref MagicReboot true)"
+SS_SCAN="$(pref SelfServiceScan true)"
+INTERNET_URL="$(pref InternetCheckURL "https://captive.apple.com/hotspot-detect.html")"
+MIN_FREE_GB="$(pref MinFreeGB 15)"
+RESTART_DAYS="$(pref RestartAfterDays 7)"
+ISSUE_LOG="$(pref IssueLog true)"
+ISSUE_WEBHOOK="$(pref IssueWebhookURL)"
+ISSUE_FILE="${STATE_DIR}/issues.jsonl"
+ISSUE_MAX_LINES=2000
+KEYWORD_FILE="$(pref KeywordCatalogPath)"
 is_on "$APP_REPORTS_EVERYWHERE" && APP_REPORTS_SELF_SERVICE="on"
 REMINDER_HOURS="$(pref OverdueReminderHours 24)"
 WARNING_SOUND="$(pref WarningSound /System/Library/Sounds/Funk.aiff)"
@@ -318,6 +335,8 @@ NOW="$(date +%s)"
 [[ "$PROMPT_TIMEOUT" =~ ^[0-9]+$ ]] && (( PROMPT_TIMEOUT > 0 )) || PROMPT_TIMEOUT=300
 [[ "$INSTALL_TIMEOUT" =~ ^[0-9]+$ ]] && (( INSTALL_TIMEOUT > 0 )) || INSTALL_TIMEOUT=1800
 PICK_TIMEOUT="$(pref SelfServiceTimeoutSeconds 600)"
+[[ "$MIN_FREE_GB" =~ ^[0-9]+$ ]] || MIN_FREE_GB=15
+[[ "$RESTART_DAYS" =~ ^[0-9]+$ ]] || RESTART_DAYS=7
 [[ "$PICK_TIMEOUT" =~ ^[0-9]+$ ]] && (( PICK_TIMEOUT > 0 )) || PICK_TIMEOUT=600
 [[ "$NOTICE_TIMEOUT" =~ ^[0-9]+$ ]] || NOTICE_TIMEOUT=60
 [[ "$REMINDER_HOURS" =~ ^[0-9]+$ ]] || REMINDER_HOURS=24
@@ -503,18 +522,23 @@ json_escape() {
   print -rn -- "$s"
 }
 
-# escalate <app name> <problems> <failed runs> <day> <overdue true|false>
+# escalate <app name> <problems> <failed runs> <day> <overdue true|false> [user]
 #   returns 0 once delivered (or when no webhook is set)
 escalate() {
   local name="$1" problems="$2" failures="$3" day="$4" overdue="$5"
   local serial host text payload
   serial="$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformSerialNumber/ {print $4}')"
   host="$(/usr/sbin/scutil --get ComputerName 2>/dev/null)"
-  text="${PERSONA_NAME}: ${name} is still broken on ${host} (${serial})"
-  if (( failures > 0 )); then text+=" after ${failures} repair runs"; else text+=" (the user has put off the reinstall)"; fi
-  text+=", day ${day}"
-  [[ "$overdue" == "true" ]] && text+=", OVERDUE"
-  text+=". Problems: ${problems}"
+  if [[ "$6" == "user" ]]; then
+    # Self Service "Get help": the user asked, after A.S.H. ran out of fixes
+    text="${PERSONA_NAME}: ${CONSOLE_USER} asked for help with ${name} on ${host} (${serial}). ${problems}"
+  else
+    text="${PERSONA_NAME}: ${name} is still broken on ${host} (${serial})"
+    if (( failures > 0 )); then text+=" after ${failures} repair runs"; else text+=" (the user has put off the reinstall)"; fi
+    text+=", day ${day}"
+    [[ "$overdue" == "true" ]] && text+=", OVERDUE"
+    text+=". Problems: ${problems}"
+  fi
 
   if [[ -z "$WEBHOOK_URL" ]]; then
     log "ESCALATE (no webhook set): $text"
@@ -546,6 +570,86 @@ escalate() {
   fi
   log "Webhook POST failed for $name; will try again next run"
   return 1
+}
+
+################################################################################
+# Issue log
+#
+# One JSON line per issue in ${STATE_DIR}/issues.jsonl: the app, the symptom
+# or failed checks, every step tried and its result, what fixed it, and
+# whether the user confirmed it. Nothing that names a person or a Mac: the
+# device is a one-way hash, so repeat issues on one Mac can still be grouped.
+# Collect the file (or set IssueWebhookURL) to see the fleet's most common
+# problems and what fixes them; each line is a ready-made training example.
+################################################################################
+
+ISSUE=() ISSUE_STEPS=() ISSUE_T0=0
+ISSUE_TYPED="" ISSUE_TOPIC=""   # "Something else": what the user typed, what it matched
+ISSUE_SOURCE="auto"
+OS_VER="" HW_MODEL="" HW_ARCH="" DEVICE_ID=""
+
+issue_facts() {
+  [[ -n "$OS_VER" ]] && return
+  local serial
+  OS_VER="$(/usr/bin/sw_vers -productVersion 2>/dev/null)"
+  HW_MODEL="$(/usr/sbin/sysctl -n hw.model 2>/dev/null)"
+  HW_ARCH="$(/usr/bin/uname -m)"
+  serial="$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformSerialNumber/ {print $4}')"
+  DEVICE_ID="$(print -rn -- "${DOMAIN}:${serial}" | /usr/bin/shasum -a 256 | /usr/bin/cut -c1-16)"
+}
+
+# issue_start <source> <app> <bundle id> <symptom> [app version]
+issue_start() { ISSUE=("$1" "$2" "$3" "$4" "$5"); ISSUE_STEPS=(); ISSUE_T0=$SECONDS; }
+
+# issue_step <step> <fixed|no_change|failed|needs_user|deferred|no_answer|dryrun>
+issue_step() {
+  (( ${#ISSUE} )) || return 0
+  ISSUE_STEPS+=("$(printf '{"step":"%s","result":"%s"}' "$(json_escape "$1")" "$2")")
+}
+
+# issue_end <outcome> [resolved by] [user confirmed: true|false]
+#   outcome: fixed, still_broken, deferred, needs_user, escalated, cancelled
+issue_end() {
+  (( ${#ISSUE} )) || return 0
+  if ! is_on "$ISSUE_LOG"; then ISSUE=(); return 0; fi
+  issue_facts
+  local line
+  line="$(printf '{"v":1,"ts":"%s","ash":"%s","source":"%s","app":"%s","bundleId":"%s","appVersion":"%s","symptom":"%s","typed":"%s","topic":"%s","steps":[%s],"outcome":"%s","resolvedBy":"%s","userConfirmed":%s,"secs":%d,"os":"%s","model":"%s","arch":"%s","device":"%s"}' \
+    "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$ASH_VERSION" "${ISSUE[1]}" "$(json_escape "${ISSUE[2]}")" \
+    "$(json_escape "${ISSUE[3]}")" "$(json_escape "${ISSUE[5]}")" "$(json_escape "${ISSUE[4]}")" \
+    "$(json_escape "$ISSUE_TYPED")" "$ISSUE_TOPIC" \
+    "${(j:,:)ISSUE_STEPS}" "$1" "$(json_escape "$2")" "${3:-false}" $(( SECONDS - ISSUE_T0 )) \
+    "$OS_VER" "$HW_MODEL" "$HW_ARCH" "$DEVICE_ID")"
+  ISSUE=() ISSUE_TYPED="" ISSUE_TOPIC=""
+  if [[ -n "$DRY_RUN" ]]; then
+    log "dryrun: would log issue $line"
+    return 0
+  fi
+  /bin/mkdir -p "$STATE_DIR"
+  print -r -- "$line" >> "$ISSUE_FILE"
+  /bin/chmod 600 "$ISSUE_FILE"
+  if (( $(/usr/bin/wc -l < "$ISSUE_FILE") > ISSUE_MAX_LINES )); then
+    /usr/bin/tail -n "$ISSUE_MAX_LINES" "$ISSUE_FILE" > "${ISSUE_FILE}.new" && /bin/mv "${ISSUE_FILE}.new" "$ISSUE_FILE"
+  fi
+  if [[ "$ISSUE_WEBHOOK" == https://* ]]; then
+    /usr/bin/curl -fsS --proto '=https' --max-time 15 -H "Content-Type: application/json" \
+      -d "$line" --url "$ISSUE_WEBHOOK" </dev/null >/dev/null 2>&1 &!
+  fi
+}
+
+# best_first <app> <step>... - the steps, the ones that fixed this app most
+# often on this Mac first (from the issue log); ties keep the given order
+best_first() {
+  local app="$1" s i=0 n hits="" rows=()
+  shift
+  [[ -r "$ISSUE_FILE" ]] && hits="$(/usr/bin/grep -F "\"app\":\"$(json_escape "$app")\"" "$ISSUE_FILE" 2>/dev/null \
+    | /usr/bin/grep -F '"outcome":"fixed"')"
+  for s in "$@"; do
+    n=0
+    [[ -n "$hits" ]] && n="$(print -r -- "$hits" | /usr/bin/grep -cF "\"resolvedBy\":\"${s}\"")"
+    rows+=("$n $(( i++ )) $s")
+  done
+  (( ${#rows} )) && print -rl -- "${rows[@]}" | /usr/bin/sort -k1,1nr -k2,2n | /usr/bin/awk '{print $3}'
 }
 
 ################################################################################
@@ -631,6 +735,8 @@ heal_app() {
   fi
   found="$problems"
   log "$name unhealthy: $problems"
+  issue_start "$ISSUE_SOURCE" "$name" "" "$problems" "$(app_version "$i")"
+  local fixed_by=""
 
   # Start the compliance clock the first time it's seen broken
   since="$(state_get "${id}.BrokenSince" 0)"
@@ -650,6 +756,7 @@ heal_app() {
       log "Restarted $name (exit $?)"
       pause 10
       problems="$(app_problems "$i")"
+      if [[ -z "$problems" ]]; then issue_step restart fixed; fixed_by=restart; else issue_step restart no_change; fi
     fi
   fi
 
@@ -671,19 +778,22 @@ heal_app() {
       held=1
     fi
     if [[ -n "$held" ]]; then
-      :   # no reinstall this run, but the clock and escalation below still run
+      issue_step reinstall deferred   # no reinstall this run; the clock and escalation still run
     elif [[ -n "$DRY_RUN" ]]; then
       log "dryrun: would reinstall $name via jamf policy -event $trigger"
+      issue_step reinstall dryrun
     else
       run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" >/dev/null 2>&1
       log "Reinstalled $name via jamf policy -event $trigger (exit $?)"
       pause 30
       problems="$(app_problems "$i")"
+      if [[ -z "$problems" ]]; then issue_step reinstall fixed; fixed_by=reinstall; else issue_step reinstall no_change; fi
     fi
   fi
 
   if [[ -z "$problems" && -z "$DRY_RUN" ]]; then
     log "$name repaired ($found)"
+    issue_end fixed "$fixed_by" false
     fixed_any=1
     all_clear "$id"
     stat_bump Repairs "$name" "$id"
@@ -700,6 +810,7 @@ heal_app() {
     failures=$(( failures + 1 ))
     state_set "${id}.FailedRuns" -int "$failures"
   fi
+  if [[ -n "$held" ]]; then issue_end deferred "" false; else issue_end still_broken "" false; fi
   day=$(( (NOW - since) / 86400 + 1 ))
   limit="$(app_limit "$i")"
   log "$name still unhealthy ($failures/$MAX_FAILURES failed runs, day $day of $limit): $problems"
@@ -829,24 +940,53 @@ as_user() {
 # csv_safe <text> - swiftDialog select values are comma-separated
 csv_safe() { local t="${${1//,/ }//[[:cntrl:]]/}"; print -r -- "${(j: :)${=t}}"; }
 
-# fix_label <fix id> - what the user sees for a built-in fix
+# fix_label <fix id> - a fix step, as the user sees it
 fix_label() {
   case "$1" in
-    CameraMic)         print -r -- "Camera or microphone isn't working" ;;
-    ScreenSharing)     print -r -- "Screen sharing is blank or blocked" ;;
-    ClearCache)        print -r -- "Running slow or stuck signing in" ;;
-    Reinstall)         print -r -- "Still broken: reinstall it" ;;
-    AudioVideo)        print -r -- "No camera or sound in any app" ;;
-    Network)           print -r -- "Websites or VPN won't connect" ;;
-    Printing)          print -r -- "Printing is stuck" ;;
-    CheckRequiredApps) print -r -- "Check my security apps" ;;
-    PrivacyCheck)      print -r -- "Camera or mic not working" ;;
-    MacPrivacy)        print -r -- "Check privacy and security settings" ;;
     Relaunch)          print -r -- "Quit and reopen it" ;;
+    ClearCache)        print -r -- "Clear its cache" ;;
     ClearCacheCookies) print -r -- "Clear its cache and cookies" ;;
+    PrivacyCheck)      print -r -- "Check its camera and microphone access" ;;
+    ScreenSharing)     print -r -- "Reset its screen sharing access" ;;
     Update)            print -r -- "Update or reinstall it" ;;
+    AudioVideo)        print -r -- "Restart the camera and sound services" ;;
+    Network)           print -r -- "Refresh the network settings" ;;
+    Printing)          print -r -- "Clear stuck print jobs" ;;
+    MacPrivacy)        print -r -- "Check privacy and security settings" ;;
     MagicReboot)       print -r -- "Magic reboot" ;;
-    Ticket)            print -r -- "Something else: open a ticket" ;;
+    Bluetooth)         print -r -- "Restart Bluetooth" ;;
+    Displays)          print -r -- "Open display settings" ;;
+    Battery)           print -r -- "Open battery settings" ;;
+    Storage)           print -r -- "Open storage settings" ;;
+    SoftwareUpdate)    print -r -- "Open Software Update" ;;
+  esac
+}
+
+# step_label <app index> <step> - fix_label, or a custom fix's own label
+step_label() {
+  if [[ "$2" == custom:* ]]; then
+    csv_safe "$(ss "$1" "CustomFixes.${2#custom:}.Label" "Custom fix")"
+  else
+    fix_label "$2"
+  fi
+}
+
+# symptom_label <symptom> - what the user picks from
+symptom_label() {
+  case "$1" in
+    WontOpen)    print -r -- "It won't open or keeps quitting" ;;
+    Slow)        print -r -- "It's slow or freezing" ;;
+    SignIn)      print -r -- "I can't sign in" ;;
+    CamMic)      print -r -- "Camera or microphone isn't working" ;;
+    Screen)      print -r -- "Screen sharing is blank or blocked" ;;
+    NeedsUpdate) print -r -- "It needs an update" ;;
+    Sound)       print -r -- "No camera or sound in any app" ;;
+    Network)     print -r -- "Websites or VPN won't connect" ;;
+    Printing)    print -r -- "Printing is stuck" ;;
+    MacPrivacy)  print -r -- "Check privacy and security settings" ;;
+    Scan)        print -r -- "Scan my Mac" ;;
+    MagicReboot) print -r -- "Everything is slow: Magic reboot" ;;
+    Other)       print -r -- "Something else: type it" ;;
   esac
 }
 
@@ -863,6 +1003,19 @@ pick() {
   idx="$(print -r -- "$out" | /usr/bin/sed -nE 's/^"SelectedIndex" *: *"?([0-9]+)"?.*/\1/p' | /usr/bin/head -1)"
   print -r -- "$idx"
   return $rc
+}
+
+# pick_text <dialog args...> - a text box as the user; prints what was typed
+pick_text() {
+  local out rc
+  out="$(/bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -u "$CONSOLE_USER" "$SW_DIALOG" \
+    --title "$PERSONA_NAME" --titlefont size=17 --icon "${PICK_ICON:-$PERSONA_ICON}" --iconsize 96 \
+    --messagefont size=13 --width 560 --height "${PICK_HEIGHT:-300}" --moveable --ontop \
+    --timer "${PICK_TIMEOUT:-600}" --hidetimerbar \
+    --textfield "Problem,prompt=Type it here" --button1text "Next" --button2text "Back" "$@" 2>/dev/null)"
+  rc=$?
+  (( rc == 0 )) || return $rc
+  print -r -- "$out" | /usr/bin/sed -nE 's/^"?Problem"? *: *"?//p' | /usr/bin/sed -E 's/"$//' | /usr/bin/head -1
 }
 
 # Progress card: one dialog that shows "working", then turns into the result
@@ -983,9 +1136,14 @@ choose_app() {
 # browse_app - let the user pick any app; fills the BROWSE_* globals
 BROWSE_NAME="" BROWSE_BID="" BROWSE_PROC="" BROWSE_PATH="" BROWSE_TRUSTED=""
 browse_app() {
-  local p bid info
+  local p
   p="$(choose_app)" || return 1
-  p="${p%/}"
+  browse_set "${p%/}"
+}
+
+# browse_set <app path> - fill the BROWSE_* globals from an app bundle
+browse_set() {
+  local p="$1" bid info
   [[ "$p" == /*.app && -d "$p" ]] || return 1
   info="$p/Contents/Info"
   bid="$(/usr/bin/defaults read "$info" CFBundleIdentifier 2>/dev/null)"
@@ -1096,18 +1254,10 @@ run_fix() {
   fi
   if [[ -n "$DRY_RUN" ]]; then
     log "dryrun: would run $fix for ${name:-This Mac}"
-    FIX_MSG="**Dry run:** I would have run \"$(fix_label "$fix")\" for ${name:-this Mac}. Nothing was changed."
+    FIX_MSG="**Dry run:** I would have run \"$(step_label "$i" "$fix")\" for ${name:-this Mac}. Nothing was changed."
     return 0
   fi
   case "$fix" in
-    CameraMic)
-      quit_app "$bid" "$proc" "$app_path"
-      as_user /usr/bin/tccutil reset Camera "$bid" >/dev/null 2>&1
-      as_user /usr/bin/tccutil reset Microphone "$bid" >/dev/null 2>&1
-      restart_av
-      as_user /usr/bin/open -b "$bid" >/dev/null 2>&1
-      FIX_MSG="**${name}'s camera and microphone access was reset.**<br><br>When macOS asks if ${name} can use the camera and microphone, choose **Allow**."
-      ;;
     ScreenSharing)
       quit_app "$bid" "$proc" "$app_path"
       as_user /usr/bin/tccutil reset ScreenCapture "$bid" >/dev/null 2>&1
@@ -1123,11 +1273,6 @@ run_fix() {
       else
         FIX_MSG="**${name} was cleaned out and restarted.**<br><br>${n} cache folders cleared. Your documents weren't touched, but you may need to sign in again."
       fi
-      ;;
-    Reinstall)
-      [[ -n "$trigger" ]] || return 1
-      install_ok "$trigger" "$app_path" || return 1
-      FIX_MSG="**${name} was reinstalled.**<br><br>Open it again and sign in if asked."
       ;;
     PrivacyCheck|MacPrivacy)
       [[ "$fix" == PrivacyCheck ]] && quit_app "$bid" "$proc" "$app_path"
@@ -1178,6 +1323,25 @@ run_fix() {
       done
       FIX_MSG="**Network settings were refreshed.**<br><br>Try the website or VPN again. If it still won't connect, turn Wi-Fi off and on."
       ;;
+    Bluetooth)
+      # launchd starts it again straight away; paired devices reconnect
+      /usr/bin/pkill -x bluetoothd 2>/dev/null
+      sleep 5
+      FIX_MSG="**Bluetooth was restarted.**<br><br>Your mouse, keyboard and headphones reconnect in a few seconds. If one doesn't, turn it off and on again."
+      ;;
+    Displays|Battery|Storage|SoftwareUpdate)
+      case "$fix" in
+        Displays)       n="com.apple.Displays-Settings.extension"
+                        FIX_MSG="**Display settings are open.**<br><br>Unplug the monitor or dock and plug it back in, then check it's listed here." ;;
+        Battery)        n="com.apple.Battery-Settings.extension"
+                        FIX_MSG="**Battery settings are open.**<br><br>Check the charger is plugged in all the way and look at Battery Health." ;;
+        Storage)        n="com.apple.settings.Storage"
+                        FIX_MSG="**Storage settings are open.**<br><br>Empty the Bin and delete large files you don't need, starting at the top of the list." ;;
+        SoftwareUpdate) n="com.apple.Software-Update-Settings.extension"
+                        FIX_MSG="**Software Update is open.**<br><br>Click **Update Now** if an update is waiting. Your Mac may restart." ;;
+      esac
+      as_user /usr/bin/open "x-apple.systempreferences:${n}" >/dev/null 2>&1 || return 1
+      ;;
     Printing)
       /usr/bin/cancel -u "$CONSOLE_USER" 2>/dev/null
       /usr/bin/lpstat -p 2>/dev/null | /usr/bin/awk '/disabled/{print $2}' | while read -r n; do /usr/sbin/cupsenable "$n"; done
@@ -1200,118 +1364,1753 @@ run_fix() {
   return 0
 }
 
-self_service() {
-  local names=() idx=() i n app labels actions sel rc label title info=() url
-  # Browse opens a Finder panel for any app not on the list
-  if is_on "$BROWSE_ON"; then
-    info=(--infobuttontext "Browse...")
-  elif [[ "$SUPPORT_URL" == https://* ]]; then
-    info=(--infobuttontext "Open a ticket" --infobuttonaction "${SUPPORT_URL//\{app\}/}")
+# card_open <message> <button 1> <button 2 or ""> <item>... - a list window
+# that is updated through its command file (card_item, progress_say).
+# Buttons start disabled; card_wait enables them. CARD_EXTRA adds options.
+CARD_EXTRA=()
+card_open() {
+  local msg="$1" b1="$2" b2="$3" t items=() h
+  shift 3
+  for t in "$@"; do items+=(--listitem "$(csv_safe "$t"),status=pending,statustext=Waiting"); done
+  h=$(( 240 + 40 * $# ))
+  SS_CMD="$(/usr/bin/mktemp /var/tmp/${SCRIPT_NAME}.ss.XXXXXX)" || return 1
+  /bin/chmod 644 "$SS_CMD"
+  CARD_B2="$b2"
+  /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -u "$CONSOLE_USER" "$SW_DIALOG" \
+    --title "$PERSONA_NAME" --titlefont size=17 --icon "${PICK_ICON:-$PERSONA_ICON}" --iconsize 96 \
+    --messagefont size=13 --width 600 --height "$h" --moveable --ontop --hidedefaultkeyboardaction \
+    --message "$msg" --button1text "$b1" --button1disabled \
+    ${b2:+--button2text} ${b2:+"$b2"} ${b2:+--button2disabled} \
+    --commandfile "$SS_CMD" "${items[@]}" "${CARD_EXTRA[@]}" </dev/null >/dev/null 2>&1 &
+  SS_PID=$!
+  sleep 1
+}
+# card_item <index from 0> <wait|success|fail|error|pending> <status text>
+card_item() { progress_say "listitem: index: $1, status: $2, statustext: $(csv_safe "$3")"; }
+# card_wait [enable button 2: 1|0] - returns the window's exit code
+card_wait() {
+  local t=0 rc
+  progress_say "button1: enable"
+  [[ -n "$CARD_B2" && "${1:-1}" == 1 ]] && progress_say "button2: enable"
+  while kill -0 "$SS_PID" 2>/dev/null && (( t < PICK_TIMEOUT )); do sleep 1; (( t++ )); done
+  kill -0 "$SS_PID" 2>/dev/null && { progress_say "quit:"; sleep 1; }
+  wait "$SS_PID" 2>/dev/null; rc=$?
+  /bin/rm -f "$SS_CMD"; SS_CMD=""
+  return $rc
+}
+
+# progress_close - close the progress card without waiting for a click
+progress_close() {
+  progress_say "quit:"
+  sleep 1
+  kill -0 "$SS_PID" 2>/dev/null && kill "$SS_PID" 2>/dev/null
+  /bin/rm -f "$SS_CMD"; SS_CMD=""
+}
+
+# result_card <ok|fail> <message> <dialog args...> - returns the exit code
+result_card() {
+  local icon="SF=checkmark.circle.fill,colour=#16A34A"
+  [[ "$1" == "fail" ]] && icon="SF=exclamationmark.triangle.fill,colour=#F59E0B"
+  PICK_ICON="$icon" PICK_HEIGHT="${CARD_HEIGHT:-290}" pick --message "$2" "${@:3}" >/dev/null
+}
+
+# Mac basics for the scan. mac_check prints the problem, or nothing.
+mac_label() {
+  case "$1" in
+    Internet) print -r -- "Wi-Fi and internet" ;;
+    Disk)     print -r -- "Storage space" ;;
+    Restart)  print -r -- "Restarted recently" ;;
+    Updates)  print -r -- "macOS updates" ;;
+    Printing) print -r -- "Printers" ;;
+  esac
+}
+mac_check() {
+  local kb boot days n p
+  case "$1" in
+    Internet)
+      [[ -n "$INTERNET_URL" ]] || return 0
+      /usr/bin/curl -fsS --proto '=https' --max-time 8 -o /dev/null --url "$INTERNET_URL" 2>/dev/null \
+        || print -r -- "Can't reach the internet" ;;
+    Disk)
+      (( MIN_FREE_GB > 0 )) || return 0
+      kb="$(/bin/df -k /System/Volumes/Data 2>/dev/null | /usr/bin/awk 'NR==2 {print $4}')"
+      [[ "$kb" =~ ^[0-9]+$ ]] && (( kb / 1048576 < MIN_FREE_GB )) && print -r -- "Only $(( kb / 1048576 )) GB free" ;;
+    Restart)
+      (( RESTART_DAYS > 0 )) || return 0
+      boot="$(/usr/sbin/sysctl -n kern.boottime | /usr/bin/awk -F 'sec = |, usec' '{print $2; exit}')"
+      [[ "$boot" =~ ^[0-9]+$ ]] || return 0
+      days=$(( (NOW - boot) / 86400 ))
+      (( days >= RESTART_DAYS )) && print -r -- "Not restarted in ${days} days" ;;
+    Updates)
+      n="$(/usr/bin/defaults read /Library/Preferences/com.apple.SoftwareUpdate LastRecommendedUpdatesAvailable 2>/dev/null)"
+      [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) && print -r -- "${n} update$( (( n > 1 )) && print s) waiting" ;;
+    Printing)
+      p="$(/usr/bin/lpstat -p 2>/dev/null | /usr/bin/awk '/disabled/ {print $2; exit}')"
+      [[ -n "$p" ]] && print -r -- "Printer ${p} is paused" ;;
+  esac
+  return 0
+}
+# mac_fix <check> - 0 = a fix ran (re-check it), 3 = it needs the user
+mac_fix() {
+  case "$1" in
+    Internet) run_fix -1 Network; pause 8 ;;
+    Printing) run_fix -1 Printing; pause 2 ;;
+    Disk)
+      [[ -z "$DRY_RUN" ]] && as_user /usr/bin/open "x-apple.systempreferences:com.apple.settings.Storage" >/dev/null 2>&1
+      MAC_HINT="Storage settings are open"; return 3 ;;
+    Updates)
+      [[ -z "$DRY_RUN" ]] && as_user /usr/bin/open "x-apple.systempreferences:com.apple.Software-Update-Settings.extension" >/dev/null 2>&1
+      MAC_HINT="Software Update is open"; return 3 ;;
+    Restart) MAC_HINT="Restart when you can"; return 3 ;;
+  esac
+  return 0
+}
+
+# has_help - somewhere to send a Get help request
+has_help() { [[ "$SUPPORT_URL" == https://* || -n "$WEBHOOK_URL" ]]; }
+
+# get_help <app> <symptom> [step tried...] - the webhook gets the details,
+# and the ticket form opens with {app} and {details} filled in
+get_help() {
+  local title="$1" symptom="$2" details url
+  shift 2
+  details="Problem: ${symptom}."
+  (( $# )) && details+=" ${PERSONA_NAME} tried: ${(j:, :)@}."
+  details+=" Still not working."
+  escalate "$title" "$details" 0 0 false user
+  if [[ "$SUPPORT_URL" == https://* ]]; then
+    url="$(support_url "$title")"
+    url="${url//\{details\}/$(urlencode "$details")}"
+    [[ -z "$DRY_RUN" ]] && as_user /usr/bin/open "$url" >/dev/null 2>&1
+    log "Self Service: opened $url"
   fi
-  NOTIFY=true   # the user asked: show results even if automatic pop-ups are off
+}
+
+# do_magic_reboot - confirm, then a real restart
+do_magic_reboot() {
+  PICK_ICON="SF=sparkles,colour=#61D1CB" PICK_HEIGHT=260
+  pick --message "**Magic reboot**<br><br>I'll refresh a few things and restart your Mac. Save your work first: apps will ask before closing." \
+    --button1text "Restart now" --button2text "Not now" >/dev/null || { log "Self Service: magic reboot cancelled"; return 1; }
+  if [[ -n "$DRY_RUN" ]]; then log "dryrun: would refresh caches and restart"; return 0; fi
+  stat_bump SelfService "Magic reboot" MagicReboot
+  progress_open "Magic reboot" "Getting ready"
+  magic_reboot
+  sleep 60   # still here: an app asked to save, or the user cancelled
+  progress_done fail "**Your Mac didn't restart.**<br><br>An app may be waiting for you to save. Save your work, then restart from the Apple menu."
+}
+
+################################################################################
+# "Something else": understand what the user typed
+#
+# The catalog maps everyday words (and common misspellings) to the problems
+# A.S.H. can act on. Add your own words with the Keywords dictionary in the
+# profile (word -> topic), or a whole file with KeywordCatalogPath (one
+# "word<TAB>topic" per line). Every phrase is logged with what it matched,
+# so the issue log shows which words to add next.
+# Topics: Bluetooth Network Printing AV Display Battery Storage Updates Slow
+#         SignIn WontOpen Screen
+################################################################################
+
+KEYWORDS_BUILTIN='mouse	Bluetooth	3
+mice	Bluetooth	3
+mous	Bluetooth
+trackpad	Bluetooth	3
+track pad	Bluetooth
+touchpad	Bluetooth	3
+keyboard	Bluetooth	3
+keybaord	Bluetooth
+keybord	Bluetooth
+keys	Bluetooth
+bluetooth	Bluetooth	3
+blue tooth	Bluetooth
+bluetoth	Bluetooth
+headphones	Bluetooth	3
+headphone	Bluetooth	3
+headset	Bluetooth	3
+airpods	Bluetooth	3
+air pods	Bluetooth
+earbuds	Bluetooth	3
+earphones	Bluetooth	3
+pair	Bluetooth
+pairing	Bluetooth
+paired	Bluetooth
+cursor	Bluetooth
+pointer	Bluetooth
+clicking	Bluetooth
+scroll	Bluetooth
+scrolling	Bluetooth
+magic mouse	Bluetooth
+magic keyboard	Bluetooth
+typing	Bluetooth
+wifi	Network	3
+wi fi	Network
+wireless	Network
+internet	Network
+network	Network
+netwrok	Network
+online	Network
+offline	Network
+connection	Network
+connect	Network
+connected	Network
+disconnect	Network
+disconnected	Network
+disconnecting	Network
+dropping	Network
+drops	Network
+vpn	Network	3
+website	Network
+websites	Network
+web page	Network
+webpage	Network
+page wont load	Network
+wont load	Network
+not loading	Network
+loading	Network
+dns	Network
+ethernet	Network
+hotspot	Network
+router	Network
+no signal	Network
+cant connect	Network
+sharepoint	Network
+intranet	Network
+proxy	Network
+print	Printing
+printer	Printing	3
+printers	Printing	3
+printing	Printing
+priner	Printing
+printr	Printing
+print job	Printing
+print queue	Printing
+paper	Printing
+toner	Printing
+ink	Printing
+paper jam	Printing
+scanner	Printing	3
+copier	Printing	3
+sound	AV
+audio	AV
+speaker	AV	3
+speakers	AV	3
+volume	AV
+cant hear	AV
+no sound	AV
+hear	AV
+echo	AV
+mute	AV
+muted	AV
+microphone	AV	3
+mic	AV	3
+mike	AV
+microphne	AV
+camera	AV	3
+cam	AV
+webcam	AV	3
+web cam	AV
+camra	AV
+video	AV
+black video	AV
+cant see me	AV
+facetime	AV
+monitor	Display	3
+monitors	Display	3
+display	Display	3
+displays	Display	3
+second screen	Display
+external screen	Display
+external display	Display
+external monitor	Display
+screen black	Display
+black screen	Display
+blank screen	Display
+flicker	Display
+flickering	Display
+resolution	Display
+hdmi	Display
+usb c	Display
+dock	Display	3
+docking	Display
+docking station	Display
+projector	Display	3
+tv	Display
+brightness	Display
+dim	Display
+battery	Battery	3
+batery	Battery
+charging	Battery
+charge	Battery
+charger	Battery	3
+not charging	Battery
+power	Battery
+drains	Battery
+draining	Battery
+dies	Battery
+dead	Battery
+storage	Storage
+disk	Storage
+disk full	Storage
+hard drive	Storage
+space	Storage
+out of space	Storage
+no space	Storage
+full	Storage
+memory full	Storage
+startup disk	Storage
+update	Updates
+updates	Updates
+upgrade	Updates
+updating	Updates
+software update	Updates
+macos	Updates
+mac os	Updates
+osx	Updates
+sequoia	Updates
+tahoe	Updates
+patch	Updates
+patches	Updates
+outdated	Updates
+slow	Slow
+slower	Slow
+sluggish	Slow
+laggy	Slow
+lag	Slow
+lagging	Slow
+freeze	Slow
+freezes	Slow
+freezing	Slow
+frozen	Slow
+froze	Slow
+hang	Slow
+hangs	Slow
+hanging	Slow
+stuck	Slow
+unresponsive	Slow
+not responding	Slow
+beachball	Slow
+beach ball	Slow
+spinning wheel	Slow
+spinning	Slow
+rainbow	Slow
+hot	Slow
+overheating	Slow
+fan	Slow
+loud fan	Slow
+takes forever	Slow
+password	SignIn	3
+pasword	SignIn
+passwrd	SignIn
+login	SignIn
+log in	SignIn
+logon	SignIn
+sign in	SignIn
+signin	SignIn
+signed out	SignIn
+locked	SignIn
+locked out	SignIn
+lockout	SignIn
+account	SignIn
+mfa	SignIn
+2fa	SignIn
+two factor	SignIn
+authenticator	SignIn
+verify	SignIn
+verification	SignIn
+code	SignIn
+expired	SignIn
+keychain	SignIn
+credentials	SignIn
+sso	SignIn
+wont open	WontOpen
+doesnt open	WontOpen
+not opening	WontOpen
+launch	WontOpen
+launching	WontOpen
+crash	WontOpen
+crashes	WontOpen
+crashing	WontOpen
+crashed	WontOpen
+quits	WontOpen
+quitting	WontOpen
+closes	WontOpen
+closing	WontOpen
+bouncing	WontOpen
+screen share	Screen
+screen sharing	Screen
+share screen	Screen
+share my screen	Screen
+sharing	Screen
+present	Screen
+presenting	Screen
+presentation	Screen
+cant share	Screen
+mouses	Bluetooth
+touch pad	Bluetooth
+keyborad	Bluetooth
+kayboard	Bluetooth
+keyboad	Bluetooth
+keybroad	Bluetooth
+bluetooh	Bluetooth
+bluethooth	Bluetooth
+bletooth	Bluetooth
+blutooth	Bluetooth
+headphnes	Bluetooth
+hedphones	Bluetooth
+headsets	Bluetooth
+airpod	Bluetooth	3
+airpods pro	Bluetooth
+airpods max	Bluetooth
+ear buds	Bluetooth
+earpiece	Bluetooth
+unpaired	Bluetooth
+re pair	Bluetooth
+right click	Bluetooth
+left click	Bluetooth
+double click	Bluetooth
+scroll wheel	Bluetooth
+magic trackpad	Bluetooth
+cant type	Bluetooth
+wont type	Bluetooth
+space bar	Bluetooth
+spacebar	Bluetooth
+enter key	Bluetooth
+caps lock	Bluetooth
+shift key	Bluetooth
+trackball	Bluetooth
+stylus	Bluetooth
+wacom	Bluetooth
+logitech	Bluetooth
+logi	Bluetooth
+mx master	Bluetooth
+mx keys	Bluetooth
+jabra	Bluetooth
+bose	Bluetooth
+beats	Bluetooth
+plantronics	Bluetooth
+poly headset	Bluetooth
+jabra evolve	Bluetooth
+dongle	Bluetooth
+usb receiver	Bluetooth
+unifying receiver	Bluetooth
+wireless mouse	Bluetooth
+wireless keyboard	Bluetooth
+wireless headphones	Bluetooth
+mouse lag	Bluetooth
+mouse jumping	Bluetooth
+cursor jumping	Bluetooth
+pointer stuck	Bluetooth
+mouse not moving	Bluetooth
+keyboard lag	Bluetooth
+sticky keys	Bluetooth
+repeating keys	Bluetooth
+double typing	Bluetooth
+missing letters	Bluetooth
+wrong letters	Bluetooth
+gestures	Bluetooth
+swipe	Bluetooth
+force click	Bluetooth
+game controller	Bluetooth
+wify	Network
+wiffi	Network
+wfi	Network
+internt	Network
+interent	Network
+intenet	Network
+netowrk	Network
+networking	Network
+conection	Network
+connectoin	Network
+conect	Network
+disconnects	Network
+dropped	Network
+keeps dropping	Network
+signal	Network
+weak signal	Network
+globalprotect	Network
+global protect	Network
+anyconnect	Network
+cisco anyconnect	Network
+pulse secure	Network
+forticlient	Network
+fortinet	Network
+zscaler	Network
+tunnel	Network
+web site	Network
+cant load	Network
+loading forever	Network
+site down	Network
+timeout	Network
+timed out	Network
+ethernet cable	Network
+lan cable	Network
+network cable	Network
+hot spot	Network
+tethering	Network
+modem	Network
+access point	Network
+ssid	Network
+guest wifi	Network
+corporate wifi	Network
+eduroam	Network
+captive portal	Network
+no internet	Network
+cant get online	Network
+slow internet	Network
+internet slow	Network
+bad connection	Network
+unstable	Network
+buffering	Network
+latency	Network
+ping	Network
+ip address	Network
+self assigned ip	Network
+limited connectivity	Network
+pac file	Network
+firewall	Network
+onedrive	Network
+onedrive sync	Network
+browser	Network
+edge browser	Network
+server not found	Network
+cannot find server	Network
+cant open page	Network
+site cant be reached	Network
+err connection	Network
+err name not resolved	Network
+certificate error	Network
+ssl	Network
+not secure	Network
+wifi password	Network
+wifi greyed out	Network
+wifi off	Network
+airplane mode	Network
+cant reach server	Network
+network drive	Network
+shared drive	Network
+file share	Network
+smb	Network
+mapped drive	Network
+pritner	Printing
+prnter	Printing
+prinitng	Printing
+printing error	Printing
+print jobs	Printing
+queue stuck	Printing
+job stuck	Printing
+jammed	Printing
+jam	Printing
+cartridge	Printing
+low toner	Printing
+low ink	Printing
+out of paper	Printing
+paper tray	Printing
+scan	Printing
+scanning	Printing
+scan to email	Printing
+copy machine	Printing
+photocopier	Printing	3
+mfp	Printing
+follow me printing	Printing
+papercut	Printing
+paper cut	Printing
+uniflow	Printing
+badge release	Printing
+secure print	Printing
+print release	Printing
+print offline	Printing
+printer offline	Printing
+printer paused	Printing
+paused	Printing
+printer not found	Printing
+add printer	Printing
+printer driver	Printing
+airprint	Printing
+hp printer	Printing
+brother printer	Printing
+canon printer	Printing
+epson	Printing
+xerox	Printing
+ricoh	Printing
+lexmark	Printing
+kyocera	Printing
+konica	Printing
+sharp printer	Printing
+plotter	Printing
+label printer	Printing
+zebra printer	Printing
+dymo	Printing
+double sided	Printing
+duplex	Printing
+color printing	Printing
+black and white	Printing
+blank pages	Printing
+smudged	Printing
+streaks	Printing
+prints garbage	Printing
+wrong printer	Printing
+default printer	Printing
+pdf wont print	Printing
+wont print	Printing
+cant print	Printing
+nothing prints	Printing
+print preview	Printing
+adio	AV
+auido	AV
+volum	AV
+no audio	AV
+hearing	AV
+echoing	AV
+feedback	AV
+static	AV
+crackling	AV
+crackle	AV
+distorted	AV
+robotic voice	AV
+unmute	AV
+stuck on mute	AV
+micropone	AV
+microfone	AV
+mics	AV
+cant hear me	AV
+nobody can hear me	AV
+they cant hear me	AV
+camrea	AV
+cammera	AV
+kamera	AV
+no video	AV
+video black	AV
+frozen video	AV
+green light	AV
+photo booth	AV
+zoom camera	AV
+teams camera	AV
+camera in use	AV
+camera not found	AV
+no camera	AV
+camera blocked	AV
+blurry camera	AV
+dark video	AV
+grainy	AV
+audio delay	AV
+out of sync	AV
+sound input	AV
+sound output	AV
+headphone jack	AV
+aux	AV
+airplay	AV
+speakerphone	AV
+ringtone	AV
+notification sound	AV
+alert sound	AV
+beeping	AV
+call audio	AV
+meeting audio	AV
+cant hear anyone	AV
+they sound robotic	AV
+moniter	Display
+monitr	Display
+dispaly	Display
+extra screen	Display
+2nd screen	Display
+dual monitors	Display
+dual screens	Display
+triple monitors	Display
+no display	Display
+monitor no signal	Display
+flickers	Display
+flashing screen	Display
+lines on screen	Display
+dead pixels	Display
+scaling	Display
+text too small	Display
+blurry text	Display
+fuzzy	Display
+displayport	Display
+display port	Display
+usbc	Display
+type c	Display
+thunderbolt	Display
+adapter	Display
+usb hub	Display
+hub	Display
+dell dock	Display
+caldigit	Display
+lenovo dock	Display
+belkin	Display
+television	Display
+apple tv	Display
+mirroring	Display
+mirror screen	Display
+extend displays	Display
+arrangement	Display
+windows on wrong screen	Display
+too bright	Display
+too dark	Display
+night shift	Display
+true tone	Display
+colors wrong	Display
+yellow screen	Display
+pink screen	Display
+dell monitor	Display
+lg monitor	Display
+samsung monitor	Display
+studio display	Display
+ultrawide	Display
+sidecar	Display
+ipad as display	Display
+clamshell	Display
+lid closed	Display
+cracked screen	Display
+screen cracked	Display
+battary	Battery
+baterry	Battery
+batt	Battery
+charing	Battery
+chargng	Battery
+charging cable	Battery
+power adapter	Battery
+magsafe	Battery	3
+usb c charger	Battery
+wont charge	Battery
+plugged in not charging	Battery
+charging slowly	Battery
+charges slow	Battery
+power button	Battery
+wont turn on	Battery
+wont power on	Battery
+died	Battery
+battery drain	Battery
+drains fast	Battery
+battery life	Battery
+short battery	Battery
+battery health	Battery
+service battery	Battery
+swollen	Battery
+swollen battery	Battery
+battery percentage	Battery
+low battery	Battery
+shuts down	Battery
+shuts off	Battery
+turns off randomly	Battery
+wont sleep	Battery
+wakes up	Battery
+battery hot	Battery
+charger hot	Battery
+power cord	Battery
+amber light	Battery
+storge	Storage
+disc	Storage
+harddrive	Storage
+ssd	Storage
+low space	Storage
+low disk	Storage
+not enough space	Storage
+not enough storage	Storage
+running out of space	Storage
+storage full	Storage
+startup disk full	Storage
+purgeable	Storage
+system data	Storage
+other storage	Storage
+icloud storage	Storage
+downloads folder	Storage
+trash	Storage
+bin	Storage
+empty trash	Storage
+large files	Storage
+big files	Storage
+delete files	Storage
+free up space	Storage
+clean up	Storage
+cleanup	Storage
+disk space	Storage
+cant save	Storage
+cant download	Storage
+download failed	Storage
+file too big	Storage
+no room	Storage
+updte	Updates
+upadte	Updates
+updated	Updates
+upgrades	Updates
+upgrading	Updates
+softwareupdate	Updates
+os x	Updates
+sonoma	Updates
+ventura	Updates
+monterey	Updates
+patching	Updates
+out of date	Updates
+old version	Updates
+new version	Updates
+latest version	Updates
+version	Updates
+security update	Updates
+rapid security response	Updates
+update failed	Updates
+update stuck	Updates
+update wont install	Updates
+install update	Updates
+installing updates	Updates
+restart to update	Updates
+pending update	Updates
+update available	Updates
+update required	Updates
+update now	Updates
+deferral	Updates
+deadline	Updates
+nudge	Updates
+update reminder	Updates
+keeps asking to update	Updates
+slowly	Slow
+slooow	Slow
+sloow	Slow
+lags	Slow
+freezed	Slow
+hung	Slow
+spinning ball	Slow
+spinner	Slow
+pinwheel	Slow
+rainbow wheel	Slow
+loading wheel	Slow
+heat	Slow
+overheat	Slow
+warm	Slow
+fans	Slow
+fan noise	Slow
+noisy	Slow
+takes ages	Slow
+slow to start	Slow
+slow boot	Slow
+slow startup	Slow
+slow login	Slow
+crawling	Slow
+choppy	Slow
+stutter	Slow
+stuttering	Slow
+high cpu	Slow
+cpu	Slow
+memory	Slow
+ram	Slow
+out of memory	Slow
+memory pressure	Slow
+activity monitor	Slow
+kernel task	Slow
+too many tabs	Slow
+everything slow	Slow
+mac slow	Slow
+computer slow	Slow
+laptop slow	Slow
+performance	Slow
+running slow	Slow
+passwor	SignIn
+passowrd	SignIn
+pw	SignIn
+pwd	SignIn
+forgot password	SignIn
+forgotten password	SignIn
+reset password	SignIn
+change password	SignIn
+password expired	SignIn
+expired password	SignIn
+expiring	SignIn
+wrong password	SignIn
+password not working	SignIn
+loggin	SignIn
+log on	SignIn
+sign on	SignIn
+signs me out	SignIn
+logged out	SignIn
+keeps logging out	SignIn
+keeps asking for password	SignIn
+account locked	SignIn
+account disabled	SignIn
+two step	SignIn
+multi factor	SignIn
+authentication	SignIn
+okta	SignIn
+okta verify	SignIn
+fastpass	SignIn
+duo	SignIn
+microsoft authenticator	SignIn
+verification code	SignIn
+one time code	SignIn
+otp	SignIn
+push notification	SignIn
+approve sign in	SignIn
+session expired	SignIn
+keychain password	SignIn
+login keychain	SignIn
+credential	SignIn
+single sign on	SignIn
+platform sso	SignIn
+psso	SignIn
+touch id	SignIn
+fingerprint	SignIn
+passkey	SignIn
+filevault	SignIn
+recovery key	SignIn
+unlock	SignIn
+pin	SignIn
+smart card	SignIn
+yubikey	SignIn
+username	SignIn
+user name	SignIn
+email password	SignIn
+wont launch	WontOpen
+wont start	WontOpen
+doesnt launch	WontOpen
+doesnt start	WontOpen
+not launching	WontOpen
+opens then closes	WontOpen
+closes immediately	WontOpen
+crashs	WontOpen
+keeps crashing	WontOpen
+quit unexpectedly	WontOpen
+unexpectedly	WontOpen
+bounces	WontOpen
+icon bounces	WontOpen
+damaged	WontOpen
+is damaged	WontOpen
+cant be opened	WontOpen
+unidentified developer	WontOpen
+blocked app	WontOpen
+app not responding	WontOpen
+app frozen	WontOpen
+app stuck	WontOpen
+app missing	WontOpen
+app gone	WontOpen
+app disappeared	WontOpen
+cant find app	WontOpen
+reinstall	WontOpen
+uninstall	WontOpen
+install app	WontOpen
+not installed	WontOpen
+white screen	WontOpen
+blank window	WontOpen
+grey window	WontOpen
+gray window	WontOpen
+black window	WontOpen
+error message	WontOpen
+pop up	WontOpen
+keeps popping up	WontOpen
+sharing my screen	Screen
+screenshare	Screen
+screensharing	Screen
+present my screen	Screen
+cant present	Screen
+screen recording	Screen
+screen record	Screen
+recording permission	Screen
+black when sharing	Screen
+others see black	Screen
+share window	Screen
+share desktop	Screen
+share tab	Screen
+zoom share	Screen
+teams share	Screen
+meet share	Screen
+webex share	Screen
+remote control	Screen
+give control	Screen
+request control	Screen
+mouse not working	Bluetooth
+mouse stopped working	Bluetooth
+mouse wont connect	Bluetooth
+mouse not connecting	Bluetooth
+mouse keeps disconnecting	Bluetooth
+mouse not detected	Bluetooth
+mouse not showing up	Bluetooth
+mouse doesnt work	Bluetooth
+mouse is dead	Bluetooth
+mouse broke	Bluetooth
+mouse is broken	Bluetooth
+mouse not responding	Bluetooth
+mouse acting up	Bluetooth
+mouse glitching	Bluetooth
+mouse glitchy	Bluetooth
+keyboard not working	Bluetooth
+keyboard stopped working	Bluetooth
+keyboard wont connect	Bluetooth
+keyboard not connecting	Bluetooth
+keyboard keeps disconnecting	Bluetooth
+keyboard not detected	Bluetooth
+keyboard not showing up	Bluetooth
+keyboard doesnt work	Bluetooth
+keyboard is dead	Bluetooth
+keyboard broke	Bluetooth
+keyboard is broken	Bluetooth
+keyboard not responding	Bluetooth
+keyboard acting up	Bluetooth
+keyboard glitching	Bluetooth
+keyboard glitchy	Bluetooth
+trackpad not working	Bluetooth
+trackpad stopped working	Bluetooth
+trackpad wont connect	Bluetooth
+trackpad not connecting	Bluetooth
+trackpad keeps disconnecting	Bluetooth
+trackpad not detected	Bluetooth
+trackpad not showing up	Bluetooth
+trackpad doesnt work	Bluetooth
+trackpad is dead	Bluetooth
+trackpad broke	Bluetooth
+trackpad is broken	Bluetooth
+trackpad not responding	Bluetooth
+trackpad acting up	Bluetooth
+trackpad glitching	Bluetooth
+trackpad glitchy	Bluetooth
+headphones not working	Bluetooth
+headphones stopped working	Bluetooth
+headphones wont connect	Bluetooth
+headphones not connecting	Bluetooth
+headphones keeps disconnecting	Bluetooth
+headphones not detected	Bluetooth
+headphones not showing up	Bluetooth
+headphones doesnt work	Bluetooth
+headphones is dead	Bluetooth
+headphones broke	Bluetooth
+headphones is broken	Bluetooth
+headphones not responding	Bluetooth
+headphones acting up	Bluetooth
+headphones glitching	Bluetooth
+headphones glitchy	Bluetooth
+airpods not working	Bluetooth
+airpods stopped working	Bluetooth
+airpods wont connect	Bluetooth
+airpods not connecting	Bluetooth
+airpods keeps disconnecting	Bluetooth
+airpods not detected	Bluetooth
+airpods not showing up	Bluetooth
+airpods doesnt work	Bluetooth
+airpods is dead	Bluetooth
+airpods broke	Bluetooth
+airpods is broken	Bluetooth
+airpods not responding	Bluetooth
+airpods acting up	Bluetooth
+airpods glitching	Bluetooth
+airpods glitchy	Bluetooth
+headset not working	Bluetooth
+headset stopped working	Bluetooth
+headset wont connect	Bluetooth
+headset not connecting	Bluetooth
+headset keeps disconnecting	Bluetooth
+headset not detected	Bluetooth
+headset not showing up	Bluetooth
+headset doesnt work	Bluetooth
+headset is dead	Bluetooth
+headset broke	Bluetooth
+headset is broken	Bluetooth
+headset not responding	Bluetooth
+headset acting up	Bluetooth
+headset glitching	Bluetooth
+headset glitchy	Bluetooth
+wifi not working	Network
+wifi stopped working	Network
+wifi wont connect	Network
+wifi not connecting	Network
+wifi keeps disconnecting	Network
+wifi not detected	Network
+wifi not showing up	Network
+wifi doesnt work	Network
+wifi is dead	Network
+wifi broke	Network
+wifi is broken	Network
+wifi not responding	Network
+wifi acting up	Network
+wifi glitching	Network
+wifi glitchy	Network
+internet not working	Network
+internet stopped working	Network
+internet wont connect	Network
+internet not connecting	Network
+internet keeps disconnecting	Network
+internet not detected	Network
+internet not showing up	Network
+internet doesnt work	Network
+internet is dead	Network
+internet broke	Network
+internet is broken	Network
+internet not responding	Network
+internet acting up	Network
+internet glitching	Network
+internet glitchy	Network
+vpn not working	Network
+vpn stopped working	Network
+vpn wont connect	Network
+vpn not connecting	Network
+vpn keeps disconnecting	Network
+vpn not detected	Network
+vpn not showing up	Network
+vpn doesnt work	Network
+vpn is dead	Network
+vpn broke	Network
+vpn is broken	Network
+vpn not responding	Network
+vpn acting up	Network
+vpn glitching	Network
+vpn glitchy	Network
+printer not working	Printing
+printer stopped working	Printing
+printer wont connect	Printing
+printer not connecting	Printing
+printer keeps disconnecting	Printing
+printer not detected	Printing
+printer not showing up	Printing
+printer doesnt work	Printing
+printer is dead	Printing
+printer broke	Printing
+printer is broken	Printing
+printer not responding	Printing
+printer acting up	Printing
+printer glitching	Printing
+printer glitchy	Printing
+scanner not working	Printing
+scanner stopped working	Printing
+scanner wont connect	Printing
+scanner not connecting	Printing
+scanner keeps disconnecting	Printing
+scanner not detected	Printing
+scanner not showing up	Printing
+scanner doesnt work	Printing
+scanner is dead	Printing
+scanner broke	Printing
+scanner is broken	Printing
+scanner not responding	Printing
+scanner acting up	Printing
+scanner glitching	Printing
+scanner glitchy	Printing
+camera not working	AV
+camera stopped working	AV
+camera wont connect	AV
+camera not connecting	AV
+camera keeps disconnecting	AV
+camera not detected	AV
+camera not showing up	AV
+camera doesnt work	AV
+camera is dead	AV
+camera broke	AV
+camera is broken	AV
+camera not responding	AV
+camera acting up	AV
+camera glitching	AV
+camera glitchy	AV
+microphone not working	AV
+microphone stopped working	AV
+microphone wont connect	AV
+microphone not connecting	AV
+microphone keeps disconnecting	AV
+microphone not detected	AV
+microphone not showing up	AV
+microphone doesnt work	AV
+microphone is dead	AV
+microphone broke	AV
+microphone is broken	AV
+microphone not responding	AV
+microphone acting up	AV
+microphone glitching	AV
+microphone glitchy	AV
+mic not working	AV
+mic stopped working	AV
+mic wont connect	AV
+mic not connecting	AV
+mic keeps disconnecting	AV
+mic not detected	AV
+mic not showing up	AV
+mic doesnt work	AV
+mic is dead	AV
+mic broke	AV
+mic is broken	AV
+mic not responding	AV
+mic acting up	AV
+mic glitching	AV
+mic glitchy	AV
+speakers not working	AV
+speakers stopped working	AV
+speakers wont connect	AV
+speakers not connecting	AV
+speakers keeps disconnecting	AV
+speakers not detected	AV
+speakers not showing up	AV
+speakers doesnt work	AV
+speakers is dead	AV
+speakers broke	AV
+speakers is broken	AV
+speakers not responding	AV
+speakers acting up	AV
+speakers glitching	AV
+speakers glitchy	AV
+sound not working	AV
+sound stopped working	AV
+sound wont connect	AV
+sound not connecting	AV
+sound keeps disconnecting	AV
+sound not detected	AV
+sound not showing up	AV
+sound doesnt work	AV
+sound is dead	AV
+sound broke	AV
+sound is broken	AV
+sound not responding	AV
+sound acting up	AV
+sound glitching	AV
+sound glitchy	AV
+webcam not working	AV
+webcam stopped working	AV
+webcam wont connect	AV
+webcam not connecting	AV
+webcam keeps disconnecting	AV
+webcam not detected	AV
+webcam not showing up	AV
+webcam doesnt work	AV
+webcam is dead	AV
+webcam broke	AV
+webcam is broken	AV
+webcam not responding	AV
+webcam acting up	AV
+webcam glitching	AV
+webcam glitchy	AV
+monitor not working	Display
+monitor stopped working	Display
+monitor wont connect	Display
+monitor not connecting	Display
+monitor keeps disconnecting	Display
+monitor not detected	Display
+monitor not showing up	Display
+monitor doesnt work	Display
+monitor is dead	Display
+monitor broke	Display
+monitor is broken	Display
+monitor not responding	Display
+monitor acting up	Display
+monitor glitching	Display
+monitor glitchy	Display
+display not working	Display
+display stopped working	Display
+display wont connect	Display
+display not connecting	Display
+display keeps disconnecting	Display
+display not detected	Display
+display not showing up	Display
+display doesnt work	Display
+display is dead	Display
+display broke	Display
+display is broken	Display
+display not responding	Display
+display acting up	Display
+display glitching	Display
+display glitchy	Display
+dock not working	Display
+dock stopped working	Display
+dock wont connect	Display
+dock not connecting	Display
+dock keeps disconnecting	Display
+dock not detected	Display
+dock not showing up	Display
+dock doesnt work	Display
+dock is dead	Display
+dock broke	Display
+dock is broken	Display
+dock not responding	Display
+dock acting up	Display
+dock glitching	Display
+dock glitchy	Display
+projector not working	Display
+projector stopped working	Display
+projector wont connect	Display
+projector not connecting	Display
+projector keeps disconnecting	Display
+projector not detected	Display
+projector not showing up	Display
+projector doesnt work	Display
+projector is dead	Display
+projector broke	Display
+projector is broken	Display
+projector not responding	Display
+projector acting up	Display
+projector glitching	Display
+projector glitchy	Display
+battery not working	Battery
+battery stopped working	Battery
+battery wont connect	Battery
+battery not connecting	Battery
+battery keeps disconnecting	Battery
+battery not detected	Battery
+battery not showing up	Battery
+battery doesnt work	Battery
+battery is dead	Battery
+battery broke	Battery
+battery is broken	Battery
+battery not responding	Battery
+battery acting up	Battery
+battery glitching	Battery
+battery glitchy	Battery
+charger not working	Battery
+charger stopped working	Battery
+charger wont connect	Battery
+charger not connecting	Battery
+charger keeps disconnecting	Battery
+charger not detected	Battery
+charger not showing up	Battery
+charger doesnt work	Battery
+charger is dead	Battery
+charger broke	Battery
+charger is broken	Battery
+charger not responding	Battery
+charger acting up	Battery
+charger glitching	Battery
+charger glitchy	Battery'
+
+# norm_text <text> - lower case, letters and digits only, single spaces
+norm_text() {
+  local q=$'\x27' t="${1:l}"
+  t="${t//$q/}"; t="${t//’/}"
+  t="${t//[^a-z0-9]/ }"
+  print -r -- "${(j: :)${=t}}"
+}
+
+# mask_text <text> - for the issue log: no email addresses or long numbers
+mask_text() {
+  print -r -- "${1[1,200]}" | /usr/bin/sed -E 's/[^[:space:]]+@[^[:space:]]+/[email]/g; s/[0-9]{4,}/[number]/g'
+}
+
+# keyword_lines - the catalog: built in, then the profile's, then a file
+keyword_lines() {
+  print -r -- "$KEYWORDS_BUILTIN"
+  [[ -n "$CONFIG" ]] && /usr/bin/plutil -extract Keywords json -o - "$CONFIG" 2>/dev/null \
+    | /usr/bin/grep -oE '"[^"]+" *: *"[^"]+"' | /usr/bin/sed -E 's/^"([^"]+)" *: *"([^"]+)"$/\1\t\2/' \
+    | while IFS=$'\t' read -r k v; do print -r -- "$(norm_text "$k")"$'\t'"$v"; done
+  [[ -n "$KEYWORD_FILE" && -r "$KEYWORD_FILE" ]] && /bin/cat "$KEYWORD_FILE"
+}
+
+# match_topic <normalized text> - the best topic, or nothing. Phrases score
+# 3, words 2 (or the line's own weight, 3 for device names like "mouse"),
+# a word one typo away 1 less. Each word counts once per topic; ties go
+# to the earlier catalog line.
+match_topic() {
+  keyword_lines | /usr/bin/awk -F '\t' -v text="$1" '
+    function stem(x) {
+      if (length(x) > 5 && x ~ /ing$/) return substr(x, 1, length(x) - 3)
+      if (length(x) > 4 && x ~ /ed$/)  return substr(x, 1, length(x) - 2)
+      if (length(x) > 3 && x ~ /s$/ && x !~ /ss$/) return substr(x, 1, length(x) - 1)
+      return x
+    }
+    function lev(a, b,   la, lb, i, j, c, x, y, z) {
+      la = length(a); lb = length(b)
+      if (la - lb > 1 || lb - la > 1) return 9
+      delete d
+      for (j = 0; j <= lb; j++) d[0, j] = j
+      for (i = 1; i <= la; i++) {
+        d[i, 0] = i
+        for (j = 1; j <= lb; j++) {
+          c = (substr(a, i, 1) == substr(b, j, 1)) ? 0 : 1
+          x = d[i-1, j] + 1; y = d[i, j-1] + 1; z = d[i-1, j-1] + c
+          d[i, j] = (x < y) ? ((x < z) ? x : z) : ((y < z) ? y : z)
+        }
+      }
+      return d[la, lb]
+    }
+    BEGIN {
+      n = split(text, w, " ")
+      for (i = 1; i <= n; i++) {
+        have[w[i]] = 1; have[stem(w[i])] = 1
+        if (i < n) have[w[i] " " w[i+1]] = 1
+        if (i < n - 1) have[w[i] " " w[i+1] " " w[i+2]] = 1
+      }
+    }
+    /^#/ || NF < 2 { next }
+    {
+      t = $1; p = $2; got = 0
+      wt = ($3 ~ /^[0-9]+$/) ? $3 + 0 : (index(t, " ") ? 3 : 2)
+      if (t in have || stem(t) in have) got = wt
+      else if (length(t) >= 5 && index(t, " ") == 0)
+        for (i = 1; i <= n; i++) if (length(w[i]) >= 4 && lev(w[i], t) == 1) { got = wt - 1; break }
+      k = p SUBSEP stem(t)
+      if (got && !(k in used)) { used[k] = 1; s[p] += got; if (!(p in first)) first[p] = NR }
+    }
+    END {
+      for (p in s) if (s[p] > b || (s[p] == b && first[p] < f)) { b = s[p]; f = first[p]; best = p }
+      if (best != "") print best
+    }'
+}
+
+# match_app <normalized text> - an app named in the text: "ss:<index>" for
+# one on the Self Service list, else "path:<app>" for an installed app
+match_app() {
+  local text=" $1 " i w name p
+  local skip='(microsoft|google|apple|adobe|desktop|client|studio|player|helper|setup|update|updater|tool|tools|monitor|center|settings|system|capture|image|book|utility|assistant|info|display|screen|sound|audio|camera|printer|print|mail)'
+  for (( i = 0; i < SS_COUNT; i++ )); do
+    [[ -d "$(ss "$i" Path)" ]] || continue
+    name="$(norm_text "$(ss "$i" Name)")"
+    [[ "$text" == *" $name "* ]] && { print -r -- "ss:$i"; return; }
+    for w in ${=name}; do
+      (( ${#w} >= 4 )) && [[ "$w" != ${~skip} && "$text" == *" $w "* ]] && { print -r -- "ss:$i"; return; }
+    done
+  done
+  for p in /Applications/*.app(N) /Applications/*/*.app(N) /System/Applications/*.app(N); do
+    name="$(norm_text "${${p:t}%.app}")"
+    [[ -n "$name" && "$text" == *" $name "* ]] && { print -r -- "path:$p"; return; }
+    for w in ${=name}; do
+      (( ${#w} >= 4 )) && [[ "$w" != ${~skip} && "$text" == *" $w "* ]] && { print -r -- "path:$p"; return; }
+    done
+  done
+}
+
+# typed_issue <app index, or -3 for none yet> <title> - the user types the
+# problem; A.S.H. matches it to a topic (and an app, if one is named) and
+# climbs that fix ladder. 2 = back, 20 = it needs to know which app.
+typed_issue() {
+  local app="$1" title="$2" text norm topic="" ref="" sym
+  PICK_HEIGHT=300
+  text="$(pick_text --message "**Tell me what's wrong, in your own words.**<br><br>For example: *my mouse stopped working*, *wifi keeps dropping* or *Teams won't open*.")" || return 2
+  text="${text//[[:cntrl:]]/ }"; text="${text[1,300]}"
+  [[ -n "${text// /}" ]] || return 2
+  norm="$(norm_text "$text")"
+  topic="$(match_topic "$norm")"
+  if (( app == -3 )); then
+    ref="$(match_app "$norm")"
+    case "$ref" in
+      ss:*)   app="${ref#ss:}"; title="$(ss "$app" Name)"; PICK_ICON="$(ss "$app" Path)" ;;
+      path:*) browse_set "${ref#path:}" && { app=-2; title="$BROWSE_NAME"; PICK_ICON="$BROWSE_PATH"; } ;;
+    esac
+  fi
+  log "Self Service: typed \"$(mask_text "$text")\": topic ${topic:-none}${ref:+, app ${ref#*:}}"
+  ISSUE_TYPED="$(mask_text "$text")" ISSUE_TOPIC="${topic:-unmatched}"
+
+  if (( app >= 0 || app == -2 )); then
+    case "$topic" in
+      AV)      sym=CamMic ;;
+      Slow)    sym=Slow ;;
+      SignIn)  sym=SignIn ;;
+      Screen)  sym=Screen ;;
+      Updates) sym=NeedsUpdate ;;
+      *)       sym=WontOpen ;;
+    esac
+    ladder "$app" "$title" "$text" $(symptom_steps "$app" "$sym")
+    return 0
+  fi
+
+  title="this Mac"; PICK_ICON="SF=desktopcomputer,colour=#61D1CB"
+  case "$topic" in
+    Bluetooth) ladder -1 "$title" "$text" Bluetooth ;;
+    Network)   ladder -1 "$title" "$text" Network ;;
+    Printing)  ladder -1 "$title" "$text" Printing ;;
+    AV)        ladder -1 "$title" "$text" AudioVideo ;;
+    Display)   ladder -1 "$title" "$text" Displays ;;
+    Battery)   ladder -1 "$title" "$text" Battery ;;
+    Storage)   ladder -1 "$title" "$text" Storage ;;
+    Updates)   ladder -1 "$title" "$text" SoftwareUpdate ;;
+    Slow)
+      issue_start selfservice "$title" "" "$text"
+      if do_magic_reboot; then issue_step MagicReboot restarted; issue_end restarted MagicReboot false
+      else issue_step MagicReboot declined; issue_end cancelled "" false; fi ;;
+    WontOpen|Screen)
+      ISSUE_TYPED="" ISSUE_TOPIC=""
+      return 20 ;;
+    SignIn)
+      GIVEUP_MSG="**Passwords and sign-in problems need ${TEAM_NAME}.**"
+      give_up -1 "$title" "$text" ;;
+    *)
+      GIVEUP_MSG="**I'm not sure how to fix that one.**"
+      give_up -1 "$title" "$text" ;;
+  esac
+  return 0
+}
+
+# scan_mac - W.R.E.N.C.H. for the whole Mac, for the user: Watch (check
+# every required app and the Mac basics), Repair what's broken, Check it
+# again, Heal what passes, and hand the rest to IT. Only what needs
+# attention is listed. Returns 10 if the user wants to report an app.
+scan_mac() {
+  local all=() ids=() titles=() probs=() k t p n total rc frc fixed=0 left=() needs=() hints=() msg restart_due="" i
+  for (( i = 0; i < APP_COUNT; i++ )); do all+=("app:$i"); done
+  for p in Internet Disk Restart Updates Printing; do all+=("mac:$p"); done
+  total=${#all}
+
+  # Watch: every check behind a progress bar; keep only the problems
+  PICK_ICON="SF=stethoscope,colour=#61D1CB"
+  progress_open "Checking your Mac..." "Starting"
+  for k in "${all[@]}"; do
+    case "$k" in
+      app:*) t="$(app "${k#app:}" Name "App $(( ${k#app:} + 1 ))")"; progress_say "progresstext: Checking ${t}"; p="$(app_problems "${k#app:}")" ;;
+      mac:*) t="$(mac_label "${k#mac:}")"; progress_say "progresstext: Checking ${t}"; p="$(mac_check "${k#mac:}")" ;;
+    esac
+    [[ -n "$p" ]] && { ids+=("$k"); titles+=("$t"); probs+=("$p"); }
+  done
+  progress_close
+  n=${#ids}
+  log "Self Service scan: $n of $total need attention"
+
+  if (( n == 0 )); then
+    result_card ok "**Everything looks good.**<br><br>All ${total} checks passed. If an app is still acting up, click **Report an app**." \
+      --button1text "Done" --button2text "Report an app"
+    (( $? == 2 )) && return 10
+    return 0
+  fi
+
+  CARD_EXTRA=()
+  card_open "**I found ${n} thing$( (( n > 1 )) && print s) to fix.**<br><br>The other $(( total - n )) checks passed. Click **Fix them** and I'll take care of what I can, then check again." \
+    "Fix them" "Report an app" "${titles[@]}"
+  for (( k = 1; k <= n; k++ )); do card_item $(( k - 1 )) fail "${probs[k]}"; done
+  card_wait; rc=$?
+  (( rc == 2 )) && return 10
+  (( rc == 0 )) || { log "Self Service scan: closed"; return 0; }
+
+  # Repair, re-check, heal: the same list, updated as each one is done
+  ISSUE_SOURCE="selfservice-scan" SS_ALL_APPS=1
+  [[ "${probs[(r)Not restarted*]}" == Not* ]] && is_on "$MAGIC_REBOOT" && restart_due=1
+  [[ -n "$restart_due" ]] && CARD_EXTRA=(--infobuttontext "Magic reboot")
+  card_open "**Fixing...**<br><br>Keep working, I'll let you know." "Done" "Get help" "${titles[@]}"
+  for (( k = 1; k <= n; k++ )); do
+    card_item $(( k - 1 )) wait "Fixing"
+    frc=0
+    case "${ids[k]}" in
+      app:*)
+        heal_app "${ids[k]#app:}"      # its own ladder and issue log entry
+        p="$(app_problems "${ids[k]#app:}")" ;;
+      mac:*)
+        issue_start "$ISSUE_SOURCE" "${titles[k]}" "" "${probs[k]}"
+        MAC_HINT=""
+        mac_fix "${ids[k]#mac:}"; frc=$?
+        if (( frc == 3 )); then
+          issue_step "${ids[k]#mac:}" needs_user; issue_end needs_user "" false
+        else
+          p="$(mac_check "${ids[k]#mac:}")"
+          if [[ -z "$p" ]]; then issue_step "${ids[k]#mac:}" fixed; issue_end fixed "${ids[k]#mac:}" false
+          else issue_step "${ids[k]#mac:}" no_change; issue_end still_broken "" false; fi
+        fi ;;
+    esac
+    if (( frc == 3 )); then
+      card_item $(( k - 1 )) pending "$MAC_HINT"; needs+=("${titles[k]}"); hints+=("$MAC_HINT")
+    elif [[ -z "$p" ]]; then
+      card_item $(( k - 1 )) success "Fixed"; (( fixed++ ))
+      stat_bump SelfService "${titles[k]}" "Scan$k"
+    else
+      card_item $(( k - 1 )) fail "Still broken"; left+=("${titles[k]}: ${p}")
+    fi
+  done
+  (( fixed )) && [[ -z "$DRY_RUN" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
+
+  if (( ${#left} )); then
+    msg="**I fixed ${fixed} of ${n}.** "
+    if has_help; then msg+="Click **Get help** to send ${TEAM_NAME} what's still broken."; else msg+="${TEAM_NAME} can take it from here.$(support_line)"; fi
+  elif (( ${#needs} )); then
+    msg="**Almost done.** ${(j:. :)hints}."
+  else
+    msg="**All fixed.** Thanks for checking."
+  fi
+  [[ -n "$restart_due" ]] && msg+="<br><br>Your Mac hasn't restarted in a while: click **Magic reboot** when you're ready."
+  progress_say "message: ${msg}"
+  card_wait $(( ${#left} > 0 )); rc=$?
+  CARD_EXTRA=()
+  if (( rc == 2 )) && (( ${#left} )); then
+    get_help "this Mac" "Scan found: ${(j:; :)left}" "the automatic repairs"
+  elif (( rc == 3 )); then
+    do_magic_reboot
+  fi
+  return 0
+}
+
+# step_ok <app index> <step> - can this step run for this app?
+step_ok() {
+  local app="$1" bid="" app_path="" trig=""
+  if (( app >= 0 )); then
+    bid="$(ss "$app" BundleID)"; app_path="$(ss "$app" Path)"; trig="$(ss "$app" InstallTrigger)"
+  elif (( app == -2 )); then
+    bid="$BROWSE_BID"; app_path="$BROWSE_PATH"
+    [[ -n "$BROWSE_TRUSTED" ]] && trig="$(app_trigger "$bid")"
+  fi
+  case "$2" in
+    Relaunch)                                 [[ -d "$app_path" ]] ;;
+    ClearCache)                               (( app >= 0 )) && [[ "$(ss "$app" CachePaths 0)" != 0 ]] ;;
+    ClearCacheCookies|PrivacyCheck|ScreenSharing) [[ -n "$bid" ]] ;;
+    Update)                                   [[ -e "$app_path/Contents/_MASReceipt/receipt" || -n "$trig" ]] ;;
+    *)                                        return 0 ;;
+  esac
+}
+
+# symptom_steps <app index> <symptom> - the fix ladder, quickest first. The
+# app's own custom fixes come before the last resort, update or reinstall.
+symptom_steps() {
+  local app="$1" cache=ClearCacheCookies steps=() out=() s n i
+  step_ok "$app" ClearCache && cache=ClearCache
+  case "$2" in
+    WontOpen|Slow) steps=(Relaunch "$cache") ;;
+    SignIn)        steps=("$cache" Relaunch) ;;
+    CamMic)        steps=(PrivacyCheck AudioVideo Relaunch) ;;
+    Screen)        steps=(ScreenSharing Relaunch) ;;
+  esac
+  if (( app >= 0 )) && [[ "$2" != NeedsUpdate ]]; then
+    n="$(ss "$app" CustomFixes 0)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    for (( i = 0; i < n; i++ )); do steps+=("custom:$i"); done
+  fi
+  steps+=(Update)
+  for s in "${steps[@]}"; do step_ok "$app" "$s" && out+=("$s"); done
+  print -r -- "${out[@]}"
+}
+
+# ladder <app index> <title> <symptom> <step>... - W.R.E.N.C.H. for one
+# reported problem: run a step, ask if it worked, and climb until it does.
+# What fixed it before goes first. Out of steps: hand it to IT.
+ladder() {
+  local app="$1" title="$2" symptom="$3" step label rc tried=() ask bid="" app_path="" ver=""
+  shift 3
+  if (( app >= 0 )); then bid="$(ss "$app" BundleID)"; app_path="$(ss "$app" Path)"
+  elif (( app == -2 )); then bid="$BROWSE_BID"; app_path="$BROWSE_PATH"; fi
+  [[ -n "$app_path" ]] && ver="$(/usr/bin/defaults read "$app_path/Contents/Info" CFBundleShortVersionString 2>/dev/null)"
+  ask="Is ${title} working now?"
+  (( app == -1 )) && ask="Is it working now?"
+  issue_start selfservice "$title" "$bid" "$symptom" "$ver"
+
+  for step in $(best_first "$title" "$@"); do
+    label="$(step_label "$app" "$step")"
+    progress_open "Working on ${title}..." "$label"
+    if ! run_fix "$app" "$step"; then
+      progress_close
+      log "Self Service: ${title}: ${step} failed"
+      issue_step "$step" failed
+      continue
+    fi
+    progress_close
+    tried+=("$label")
+    PICK_HEIGHT=300
+    pick --message "${FIX_MSG}<br><br>**${ask}**" --button1text "Yes, it works" --button2text "Still broken" >/dev/null
+    rc=$?
+    if (( rc == 0 )); then
+      log "Self Service: ${title}: ${step} fixed it"
+      issue_step "$step" fixed
+      issue_end fixed "$step" true
+      stat_bump SelfService "$title" "App${app}"
+      result_card ok "**Glad it's working.**<br><br>I've noted that \"${label}\" fixed it, so I'll try that first next time." --button1text "Done"
+      return 0
+    elif (( rc == 2 )); then
+      log "Self Service: ${title}: ${step} didn't help"
+      issue_step "$step" no_change
+    else
+      log "Self Service: closed"
+      issue_step "$step" no_answer
+      issue_end cancelled "" false
+      return 0
+    fi
+  done
+  give_up "$app" "$title" "$symptom" "${tried[@]}"
+}
+
+# give_up <app index> <title> <symptom> [step tried...] - out of fixes:
+# Get help sends everything tried, so the user doesn't explain it twice
+give_up() {
+  local app="$1" title="$2" symptom="$3" msg rc btn=()
+  shift 3
+  (( ${#ISSUE} )) || issue_start selfservice "$title" "" "$symptom"
+  if (( $# )); then
+    msg="**I couldn't fix ${title}.**<br><br>I tried:<br>- ${(pj:<br>- :)@}"
+  else
+    msg="${GIVEUP_MSG:-**I don't have an automatic fix for that.**}"
+  fi
+  GIVEUP_MSG=""
+  if has_help; then
+    msg+="<br><br>Click **Get help** and ${TEAM_NAME} gets all of this, so you won't have to explain it again."
+    btn=(--button1text "Get help" --button2text "Close")
+  else
+    msg+="$(support_line)"
+    btn=(--button1text "Close")
+  fi
+  is_on "$MAGIC_REBOOT" && btn+=(--infobuttontext "Magic reboot")
+  CARD_HEIGHT=$(( 300 + 24 * $# )) result_card fail "$msg" "${btn[@]}"; rc=$?
+  if (( rc == 0 )) && has_help; then
+    get_help "$title" "$symptom" "$@"
+    issue_end escalated "" false
+  elif (( rc == 3 )); then
+    issue_end still_broken "" false
+    do_magic_reboot
+  else
+    issue_end still_broken "" false
+  fi
+}
+
+self_service() {
+  local names=() idx=() i app sel rc title info=() symptoms=() slabels=() sym s steps=()
   if ! { [[ -n "$CONSOLE_UID" ]] && [[ -x "$SW_DIALOG" ]]; } || [[ "$CONSOLE_USER" == (|root|loginwindow|_mbsetupuser) ]]; then
     log "Self Service: nobody logged in or swiftDialog missing"; return 1
   fi
-  # Only apps that are installed, then the Mac itself
+  NOTIFY=true   # the user asked: show results even if automatic pop-ups are off
+
+  # Start with a scan of the whole Mac; "Report an app" goes on to the picker
+  if is_on "$SS_SCAN"; then
+    scan_mac; (( $? == 10 )) || return 0
+  fi
+
+  is_on "$BROWSE_ON" && info=(--infobuttontext "Browse...")
   for (( i = 0; i < SS_COUNT; i++ )); do
     [[ -d "$(ss "$i" Path)" ]] || continue
     names+=("$(csv_safe "$(ss "$i" Name "App $((i + 1))")")"); idx+=("$i")
   done
-  names+=("This Mac"); idx+=(-1)
+  names+=("This Mac" "Something else: type it"); idx+=(-1 -3)
 
   while true; do
     PICK_ICON="" PICK_HEIGHT=$(( 230 + 28 * ${#names} ))
-    sel="$(pick --message "**Which app is giving you trouble?**<br><br>Pick one and I'll show you what I can fix.$(is_on "$BROWSE_ON" && print -r -- " Not listed? Click **Browse** to find it.")" \
+    sel="$(pick --message "**Which app is giving you trouble?**<br><br>Pick one and tell me what's wrong.$(is_on "$BROWSE_ON" && print -r -- " Not listed? Click **Browse** to find it.")" \
       --selecttitle "App",radio --selectvalues "${(j:,:)names}" --selectdefault "${names[1]}" \
       --button1text "Next" --button2text "Cancel" "${info[@]}")"; rc=$?
     if (( rc == 3 )) && is_on "$BROWSE_ON"; then
       browse_app || continue
-      app=-2
+      app=-2; title="$BROWSE_NAME"; PICK_ICON="$BROWSE_PATH"
     else
       (( rc == 0 )) && [[ "$sel" =~ ^[0-9]+$ ]] && (( sel < ${#names} )) || { log "Self Service: closed"; return 0; }
       app="${idx[$((sel + 1))]}"
+      if (( app == -3 )); then
+        PICK_ICON=""
+        typed_issue -3 ""; rc=$?
+        (( rc == 0 )) && return 0
+        (( rc == 20 )) && log "Self Service: typed problem needs an app; back to the list"
+        continue
+      fi
+      if (( app >= 0 )); then title="$(ss "$app" Name)"; PICK_ICON="$(ss "$app" Path)"
+      else title="this Mac"; PICK_ICON="SF=desktopcomputer,colour=#61D1CB"; fi
     fi
 
-    # Fixes on offer for this app
-    labels=(); actions=()
-    if (( app >= 0 )); then
-      title="$(ss "$app" Name)"
-      for label in CameraMic ScreenSharing ClearCache Reinstall; do
-        [[ "$label" == ClearCache && "$(ss "$app" CachePaths 0)" == 0 ]] && continue
-        [[ "$label" == Reinstall && -z "$(ss "$app" InstallTrigger)" ]] && continue
-        [[ "$label" == (CameraMic|ScreenSharing|ClearCache) && -z "$(ss "$app" BundleID)" ]] && continue
-        labels+=("$(fix_label "$label")"); actions+=("$label")
-      done
-      n="$(ss "$app" CustomFixes 0)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
-      for (( i = 0; i < n; i++ )); do
-        labels+=("$(csv_safe "$(ss "$app" "CustomFixes.$i.Label" "Custom fix $((i + 1))")")"); actions+=("custom:$i")
-      done
-      PICK_ICON="$(ss "$app" Path)"
-    elif (( app == -2 )); then
-      # Not on the admin's list: only fixes that are safe for any app
-      title="$BROWSE_NAME"
-      for label in PrivacyCheck Relaunch ClearCacheCookies Update; do
-        labels+=("$(fix_label "$label")"); actions+=("$label")
-      done
-      PICK_ICON="$BROWSE_PATH"
+    if (( app == -1 )); then
+      symptoms=(Sound Network Printing MacPrivacy)
+      is_on "$SS_SCAN" && symptoms+=(Scan)
+      is_on "$MAGIC_REBOOT" && symptoms+=(MagicReboot)
     else
-      title="this Mac"
-      for label in AudioVideo Network Printing MacPrivacy CheckRequiredApps; do
-        labels+=("$(fix_label "$label")"); actions+=("$label")
-      done
-      PICK_ICON="SF=desktopcomputer,colour=#61D1CB"
+      symptoms=(WontOpen Slow SignIn CamMic Screen NeedsUpdate)
     fi
-    is_on "$MAGIC_REBOOT" && { labels+=("$(fix_label MagicReboot)"); actions+=("MagicReboot"); }
-    [[ "$SUPPORT_URL" == https://* ]] && { labels+=("$(fix_label Ticket)"); actions+=("Ticket"); }
+    symptoms+=(Other)
+    slabels=()
+    for s in "${symptoms[@]}"; do slabels+=("$(symptom_label "$s")"); done
 
-    PICK_HEIGHT=$(( 250 + 28 * ${#labels} ))
-    sel="$(pick --message "**What's going on with ${title}?**<br><br>Fixes that restart ${title} quit it first, so save anything open in it." \
-      --selecttitle "Problem",radio --selectvalues "${(j:,:)labels}" --selectdefault "${labels[1]}" \
+    PICK_HEIGHT=$(( 260 + 28 * ${#slabels} ))
+    sel="$(pick --message "**What's going on with ${title}?**<br><br>I'll try the fixes one at a time, quickest first, and check with you after each one." \
+      --selecttitle "Problem",radio --selectvalues "${(j:,:)slabels}" --selectdefault "${slabels[1]}" \
       --button1text "Fix it" --button2text "Back")"; rc=$?
     (( rc == 2 )) && continue
-    (( rc == 0 )) && [[ "$sel" =~ ^[0-9]+$ ]] && (( sel < ${#labels} )) || { log "Self Service: closed"; return 0; }
+    (( rc == 0 )) && [[ "$sel" =~ ^[0-9]+$ ]] && (( sel < ${#slabels} )) || { log "Self Service: closed"; return 0; }
+    if [[ "${symptoms[$((sel + 1))]}" == Other ]]; then
+      typed_issue "$app" "$title"; rc=$?
+      (( rc == 2 )) && continue   # Back: the app list again
+      return 0
+    fi
     break
   done
 
-  local fix="${actions[$((sel + 1))]}" label="${labels[$((sel + 1))]}"
-  log "Self Service: ${CONSOLE_USER} chose ${title}: ${label}"
-
-  if [[ "$fix" == "Ticket" ]]; then
-    url="${SUPPORT_URL//\{app\}/$(urlencode "$title")}"
-    [[ -z "$DRY_RUN" ]] && as_user /usr/bin/open "$url" >/dev/null 2>&1
-    log "Self Service: opened $url"
-    return 0
-  fi
-  if [[ "$fix" == "MagicReboot" ]]; then
-    PICK_ICON="SF=sparkles,colour=#61D1CB" PICK_HEIGHT=260
-    pick --message "**Magic reboot**<br><br>I'll refresh a few things and restart your Mac. Save your work first: apps will ask before closing." \
-      --button1text "Restart now" --button2text "Not now" >/dev/null || { log "Self Service: magic reboot cancelled"; return 0; }
-    if [[ -n "$DRY_RUN" ]]; then log "dryrun: would refresh caches and restart"; return 0; fi
-    stat_bump SelfService "Magic reboot" MagicReboot
-    progress_open "Magic reboot" "Getting ready"
-    magic_reboot
-    sleep 60   # still here: an app asked to save, or the user cancelled
-    progress_done fail "**Your Mac didn't restart.**<br><br>An app may be waiting for you to save. Save your work, then restart from the Apple menu."
-    return 0
-  fi
-  if [[ "$fix" == "CheckRequiredApps" ]]; then
-    SS_ALL_APPS=1
-    for (( i = 0; i < APP_COUNT; i++ )); do heal_app "$i"; done
-    notify_user
-    [[ -z "$DRY_RUN" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
-    return $result
-  fi
-
-  progress_open "Working on ${title}..." "${label}"
-  if run_fix "$app" "$fix"; then
-    log "Self Service: ${title}: ${fix} done"
-    stat_bump SelfService "${title}" "App${app}"
-    progress_done ok "$FIX_MSG"
-    return 0
-  fi
-  log "Self Service: ${title}: ${fix} failed"
-  progress_done fail "**That didn't work.**<br><br>${TEAM_NAME} can take it from here.$(support_line)"
-  return 1
+  sym="${symptoms[$((sel + 1))]}"
+  log "Self Service: ${CONSOLE_USER} reported ${title}: $(symptom_label "$sym")"
+  case "$sym" in
+    Scan)        scan_mac ;;
+    MagicReboot) do_magic_reboot ;;
+    MacPrivacy)
+      run_fix -1 MacPrivacy
+      result_card ok "$FIX_MSG" --button1text "Done" ;;
+    Other)       ;;   # handled in the loop above
+    Sound)       ladder -1 "$title" "$(symptom_label Sound)" AudioVideo ;;
+    Network)     ladder -1 "$title" "$(symptom_label Network)" Network ;;
+    Printing)    ladder -1 "$title" "$(symptom_label Printing)" Printing ;;
+    *)
+      steps=($(symptom_steps "$app" "$sym"))
+      ladder "$app" "$title" "$(symptom_label "$sym")" "${steps[@]}" ;;
+  esac
+  return 0
 }
 
 ################################################################################

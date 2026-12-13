@@ -116,6 +116,24 @@
   <key>AppReportsBrowse</key><true/>
   <key>BrowseInstallTrigger</key><string>install-{bundleid}</string>
   <key>MagicReboot</key><true/>
+  <key>SelfServiceTimeoutSeconds</key><integer>600</integer>
+  <!-- Scan the whole Mac first, list only what needs attention -->
+  <key>SelfServiceScan</key><true/>
+  <key>InternetCheckURL</key><string>https://captive.apple.com/hotspot-detect.html</string>
+  <key>MinFreeGB</key><integer>15</integer>
+  <key>RestartAfterDays</key><integer>7</integer>
+  <!-- Extra words for the "type it" box: word or phrase -> topic
+       (Bluetooth Network Printing AV Display Battery Storage Updates Slow SignIn WontOpen Screen) -->
+  <key>Keywords</key>
+  <dict>
+    <key>globalprotect portal</key><string>Network</string>
+    <key>follow me queue</key><string>Printing</string>
+  </dict>
+  <!-- Or a whole file of "word<TAB>topic" lines -->
+  <key>KeywordCatalogPath</key><string></string>
+  <!-- Issue log: one JSON line per problem and every fix tried -->
+  <key>IssueLog</key><true/>
+  <key>IssueWebhookURL</key><string></string>
   <key>SelfServiceApps</key>
   <array>
     <dict>
