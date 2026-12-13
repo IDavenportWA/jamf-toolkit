@@ -88,8 +88,10 @@ fi
 SD_FIRST_NAME=$(echo "${JAMF_LOGGED_IN_USER}" | awk -F. '{print $1}' | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
 
 # Temp command file for dialog
+# Root writes it and swiftDialog runs as root, so owner-only: nothing else on
+# the Mac can rewrite what the status card says.
 DIALOG_COMMAND_FILE=$(mktemp "/var/tmp/${SCRIPT_NAME}_cmd.XXXXX")
-chmod 666 "${DIALOG_COMMAND_FILE}"
+chmod 600 "${DIALOG_COMMAND_FILE}"
 
 ############################################
 # Logging / Utilities
