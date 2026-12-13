@@ -37,10 +37,10 @@ A.S.H. uses **W.R.E.N.C.H.** to troubleshoot: Watches, Repairs, Enforces, Nudges
 Most of these run silently. Two more drive the user through something, and both document the full flow screen by screen in their own README.
 
 <p align="center">
-  <img src="Scripts/ForcePlatformSSO/images/status-card.png" width="520" alt="swiftDialog card titled 'Register Platform Single Sign-on' explaining that a macOS notification will appear, with a progress bar and a disabled 'Please wait…' button.">
+  <img src="Scripts/ForcePlatformSSO/images/status-card.png" width="520" alt="swiftDialog card titled 'Register Platform Single Sign-on' with a four-step checklist (Touch ID ready, waiting for Register on the notification, then sign in and finish setup), a progress bar and a disabled 'Please wait…' button.">
 </p>
 
-<p align="center"><sub><a href="Scripts/ForcePlatformSSO">ForcePlatformSSO</a> - the status card that tracks registration while the user signs in</sub></p>
+<p align="center"><sub><a href="Scripts/ForcePlatformSSO">ForcePlatformSSO</a> - the checklist card that ticks off each step while the user signs in</sub></p>
 
 <p align="center">
   <img src="Scripts/RestartMac/images/restart-required-defer.png" width="620" alt="swiftDialog window titled 'Restart required' reading '13 days without a reboot!' with a countdown bar and Defer and Restart now buttons.">

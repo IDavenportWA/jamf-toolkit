@@ -4,11 +4,14 @@
 #
 #                    Author : Isaac Davenport
 #                   Created : 07-23-2026
-#             Last Modified : 08-25-2026
-#                   Version : 1.0
+#             Last Modified : 12-13-2026
+#                   Version : 1.1
 #               Tested with : macOS 26.5.2
 #
 #   1.0: Initial agnostic version.
+#   1.1: Status card shows the steps as a live checklist; greets the user
+#        by the first name on their account; clearer Touch ID and failure
+#        windows.
 #
 ###
 
@@ -80,12 +83,15 @@ case $HOUR in
 esac
 SD_DIALOG_GREETING="Good $GREET"
 
-# Derive a friendly first name (no zsh ${(C)...} expansions)
-# If Jamf doesn't pass param 3, fall back to console user
+# Friendly first name: the first word of the account's full name ("Isaac
+# Davenport" -> "Isaac"), else the user name up to the first dot
+# ("isaac.davenport" -> "Isaac"). If Jamf doesn't pass $3, use the console user.
 if [[ -z "$JAMF_LOGGED_IN_USER" ]]; then
   JAMF_LOGGED_IN_USER="$LOGGED_IN_USER"
 fi
-SD_FIRST_NAME=$(echo "${JAMF_LOGGED_IN_USER}" | awk -F. '{print $1}' | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
+SD_FIRST_NAME=$(dscl . -read "/Users/${LOGGED_IN_USER}" RealName 2>/dev/null | awk 'NR == 1 && NF > 1 { print $2; exit } NR == 2 { print $1; exit }')
+[[ -z "${SD_FIRST_NAME}" || "${SD_FIRST_NAME}" == *@* ]] && SD_FIRST_NAME="${JAMF_LOGGED_IN_USER%%.*}"
+SD_FIRST_NAME="${(U)SD_FIRST_NAME[1]}${SD_FIRST_NAME[2,-1]}"
 
 # Temp command file for dialog
 # Root writes it and swiftDialog runs as root, so owner-only: nothing else on
@@ -260,9 +266,14 @@ check_focus_status () {
 display_failure_message () {
   local msg="$1"
   "${SW_DIALOG}" \
-    --title "Platform SSO Registration" \
-    --message "**Registration could not be completed**<br><br>${msg}" \
-    --icon "SF=exclamationmark.triangle.fill,colour=auto" \
+    --title "Register Platform Single Sign-on" \
+    --titlefont "size=18" \
+    --message "**Registration didn't finish.**<br><br>${msg}" \
+    --messagefont "size=14" \
+    --icon "SF=exclamationmark.triangle.fill,colour=#F5A623" \
+    --iconsize 80 \
+    --width 560 \
+    --height 230 \
     --button1text "OK" \
     --ontop \
     --moveable \
@@ -270,28 +281,42 @@ display_failure_message () {
 }
 
 display_registration_card () {
-  # Compact, live-updating status card. Progress text is updated by the
-  # poll loop via the command file.
-  local focus_status="$1"
+  # Live checklist card. The poll loop ticks the steps off through the
+  # command file, so the user always sees what's done and what's next.
+  local focus_status="$1" touch_id="$2" items=() height=395
 
-  local message="${SD_DIALOG_GREETING} ${SD_FIRST_NAME} - a macOS notification will appear in the top right corner shortly. Click **Register** and sign in to complete Platform SSO registration."
+  local message="${SD_DIALOG_GREETING} ${SD_FIRST_NAME}. One last step connects your Mac to your company account. A notification will appear in the **top right**: click **Register** and sign in."
   if [[ "${focus_status}" == "on" ]]; then
-    message+="<br><br>**Focus Mode is on** - open Notification Center (click the clock, top-right) to find the prompt."
+    message+="<br><br>**Focus is on**, so the notification may be hidden: click the clock in the menu bar to find it."
+    height=445
   fi
+
+  # The steps; LIST_* are the indexes the poll loop updates
+  if [[ "${touch_id}" == "Enabled" ]]; then
+    items+=(--listitem "Touch ID,status=success,statustext=Ready")
+  fi
+  LIST_REGISTER=${#items[@]}; (( LIST_REGISTER /= 2 ))
+  items+=(--listitem "Click Register on the notification,status=wait,statustext=Waiting")
+  LIST_SIGNIN=$(( LIST_REGISTER + 1 ))
+  items+=(--listitem "Sign in with your company password,status=pending,statustext=Next")
+  LIST_FINISH=$(( LIST_REGISTER + 2 ))
+  items+=(--listitem "Finish setup,status=pending,statustext=Then this")
 
   # Opens in the bottom-right corner (moveable) and is never repositioned,
   # keeping it clear of the macOS notification (top-right) and the centered
-  # Entra sign-in window.
+  # sign-in window.
   "${SW_DIALOG}" \
     --title "Register Platform Single Sign-on" \
+    --titlefont "size=18" \
     --message "${message}" \
     --messagefont "size=14" \
-    --icon "SF=person.crop.circle.badge.checkmark,colour=auto" \
-    --iconsize 96 \
+    --icon "SF=person.badge.key.fill,colour=#0A84FF" \
+    --iconsize 80 \
+    "${items[@]}" \
     --button1text "Please wait…" \
     --button1disabled \
-    --width 560 \
-    --height 380 \
+    --width 580 \
+    --height "${height}" \
     --position "bottomright" \
     --moveable \
     --progress \
@@ -304,15 +329,21 @@ display_registration_card () {
     2>/dev/null &
 }
 
+card_step () {
+  # card_step <index> <status> <text>
+  dialog_cmd "listitem: index: $1, status: $2, statustext: $3"
+}
+
 card_show_success () {
-  # Transform the card into a success state, hold briefly, then close it.
+  # Tick everything off, hold briefly, then close.
+  card_step "${LIST_FINISH}" success "Done"
   dialog_cmd "progress: complete"
-  dialog_cmd "progresstext: Registration complete - you're all set."
-  dialog_cmd "icon: SF=checkmark.circle.fill,colour=auto"
-  dialog_cmd "message: Platform SSO registration finished successfully. You can close this window - it will close itself in a moment."
+  dialog_cmd "progresstext: Registration complete."
+  dialog_cmd "icon: SF=checkmark.circle.fill,colour=#30D158"
+  dialog_cmd "message: **You're all set, ${SD_FIRST_NAME}.**<br><br>Company apps can now sign you in with your Mac password or Touch ID."
   dialog_cmd "button1text: Close"
   dialog_cmd "button1: enable"
-  sleep 4
+  sleep 6
   dialog_cmd "quit:"
 }
 
@@ -380,9 +411,9 @@ force_touch_id () {
     # Opens in the bottom-right corner (moveable) and is never repositioned,
     # so it stays clear of the System Settings Touch ID pane.
     "${SW_DIALOG}" \
-      --title "Touch ID required for Platform SSO" \
-      --message "Touch ID needs to be enabled. Please add at least one fingerprint. Press next when completed." \
-      --icon "SF=touchid,colour=auto" \
+      --title "Touch ID needed first" \
+      --message "Add a fingerprint in the **Touch ID** settings that just opened, then click **Next**. Single sign-on uses it to keep your company sign-in on this Mac secure." \
+      --icon "SF=touchid,colour=#FF375F" \
       --style mini \
       --position "bottomright" \
       --moveable \
@@ -484,6 +515,7 @@ if [[ "${CHECK_FOR_TOUCHID:l}" == "yes" ]]; then
   if [[ "${TOUCH_ID_STATUS}" == "Not enabled" ]]; then
     logMe "INFO: Forcing Touch ID enrollment..."
     force_touch_id || { logMe "ERROR: User aborted Touch ID enrollment."; cleanup_and_exit 1; }
+    TOUCH_ID_STATUS="Enabled"
   fi
 fi
 
@@ -505,7 +537,7 @@ fi
 
 # Show status card + trigger registration notification
 logMe "INFO: Showing registration status card..."
-display_registration_card "${FOCUS_STATUS}"
+display_registration_card "${FOCUS_STATUS}" "${TOUCH_ID_STATUS:-}"
 sleep 1
 dialog_cmd "activate:"
 
@@ -526,6 +558,9 @@ while true; do
 
     # Show "finalizing" in the card while the best-effort jamfAAD compliance
     # step runs, so everything happens before the success state is shown.
+    card_step "${LIST_REGISTER}" success "Done"
+    card_step "${LIST_SIGNIN}" success "Done"
+    card_step "${LIST_FINISH}" wait "Finishing"
     dialog_cmd "progresstext: Finalizing…"
 
     if ! jamf_check_aad; then
@@ -549,7 +584,7 @@ while true; do
   if (( elapsed >= max_wait )); then
     logMe "ERROR: Timed out after ${max_wait}s waiting for registration."
     card_close
-    display_failure_message "Timed out waiting for Platform SSO registration. Please try again while connected to the network. If it still fails, contact Support."
+    display_failure_message "It timed out before sign-in finished. Run it again from Self Service while you're on the network. If it still doesn't finish, contact IT."
     cleanup_and_exit 1
   fi
 
