@@ -358,6 +358,12 @@ support_line() {
 #                 final warning), always stays until clicked
 #   Return and Esc are disabled on the sticky ones, so a user typing in
 #   another app can't dismiss it without seeing it. Returns 0 if it was shown.
+# names <name...> - "A", "A and B", "A, B and C"
+names() {
+  if (( $# < 3 )); then print -r -- "${(j: and :)@}"
+  else print -r -- "${(j:, :)@[1,-2]} and ${@[-1]}"; fi
+}
+
 notify_user() {
   (( ${#report_items} )) || return 1
   local level="fixed" msg button="Nice work" args=() snd="" height team
@@ -371,7 +377,7 @@ notify_user() {
       (( NOTICE_TIMEOUT > 0 )) && args=(--timer "$NOTICE_TIMEOUT" --hidetimerbar)
       ;;
     broken)
-      msg="**I couldn't fix ${(j:, :)report_broken} on this Mac.**<br><br>${team} has the details and will be in touch. You can keep working.$(support_line)"
+      msg="**I couldn't fix $(names "${report_broken[@]}") on this Mac.**<br><br>${team} has the details and will be in touch. You can keep working.$(support_line)"
       button="Got it"; snd="$WARNING_SOUND"
       if is_off "$STICKY_ESCALATION"; then
         (( NOTICE_TIMEOUT > 0 )) && args=(--timer "$NOTICE_TIMEOUT" --hidetimerbar)
@@ -380,7 +386,8 @@ notify_user() {
       fi
       ;;
     overdue)
-      msg="**${(j:, :)report_overdue} has been broken too long, so this Mac is out of compliance.**<br><br>Contact ${TEAM_NAME} today. ${OVERDUE_NOTE}$(support_line)"
+      local verb="has"; (( ${#report_overdue} > 1 )) && verb="have"
+      msg="**$(names "${report_overdue[@]}") ${verb} been broken too long, so this Mac is out of compliance.**<br><br>Contact ${TEAM_NAME} today. ${OVERDUE_NOTE}$(support_line)"
       button="I'll contact them"
       args=(--overlayicon "SF=exclamationmark.triangle.fill,colour=#DC2626" --blurscreen --hidedefaultkeyboardaction)
       ;;
@@ -632,7 +639,7 @@ heal_app() {
     last="$(state_get "${id}.LastOverdueNotice" 0)"
     # An hour of slack, so a daily run that drifts earlier still reminds daily
     if (( NOW - last >= REMINDER_HOURS * 3600 - 3600 )); then
-      report "$i" "$name" fail "$(( day - 1 )) days, overdue"
+      report "$i" "$name" fail "Day $day of $limit"
       report_overdue+=("$name")
       notify_keys+=("${id}.LastOverdueNotice")
     fi
