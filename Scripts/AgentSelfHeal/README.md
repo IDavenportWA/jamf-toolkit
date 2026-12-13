@@ -63,10 +63,10 @@ What it can fix:
 - **Magic reboot,** on every list: refreshes network caches, restarts the camera and sound services, clears stuck print jobs, then restarts the Mac. A one-click restart for users who don't restart often. Apps are asked to quit first, so nothing unsaved is lost.
 - **Something else:** opens a ticket at `SupportURL`, with the app's name filled in if the URL has `{app}` in it.
 
-| | |
-|---|---|
-| <img src="images/browse-fixes.png" width="420"> | <img src="images/magic-reboot.png" width="420"> |
-| Browse: the fixes for an app that isn't on the list | Magic reboot asks before it restarts |
+| | | |
+|---|---|---|
+| <img src="images/browse-finder.png" width="290"> | <img src="images/browse-fixes.png" width="290"> | <img src="images/magic-reboot.png" width="290"> |
+| Browse: pick any app in Finder | The fixes for an app that isn't on the list | Magic reboot asks before it restarts |
 
 Zoom, Microsoft Teams, Slack and Google Chrome are built in. Fixes that restart an app ask it to quit first (the picker warns the user to save), and every choice is logged and counted in the state file.
 

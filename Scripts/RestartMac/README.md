@@ -56,6 +56,14 @@ Acknowledging starts a 10-minute countdown. This window is deliberately stripped
 
 ---
 
+## Edge cases it handles
+
+- **Only Defer defers.** At 14+ days, quitting the countdown (Cmd-Q) or killing it still restarts. At 7-13 days, quitting the prompt counts as Defer.
+- **Nobody at the keyboard.** The final warning times out after 5 minutes and the countdown starts anyway. Follow-up alerts close themselves after 60 seconds, so the policy never hangs waiting for a click.
+- **Unsaved work.** The restart asks every app to quit first, so the user can still save. If the Mac is still up 2 minutes later, it restarts anyway.
+- **Other dialogs.** A new run closes only its own leftover window, never another tool's swiftDialog pop-up.
+- **swiftDialog install.** The package must pass Gatekeeper and match swiftDialog's Team ID before it is installed.
+
 ## Jamf parameters
 
 | Parameter | Purpose |

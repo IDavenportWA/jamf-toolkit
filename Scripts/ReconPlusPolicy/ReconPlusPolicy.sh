@@ -87,9 +87,15 @@ install_dialog () {
         return 1
     fi
 
-    local teamID
-    teamID=$(spctl -a -vv -t install "${tempDirectory}/Dialog.pkg" 2>&1 \
-        | awk '/origin=/ {print $NF }' | tr -d '()')
+    local spctlOut teamID
+    spctlOut=$(spctl -a -vv -t install "${tempDirectory}/Dialog.pkg" 2>&1)
+    teamID=$(awk '/origin=/ {print $NF }' <<< "${spctlOut}" | tr -d '()')
+
+    if [[ "${spctlOut}" != *": accepted"* ]]; then
+        logMe "ERROR: swiftDialog package was not accepted by Gatekeeper. Aborting install."
+        /bin/rm -rf "${tempDirectory}"
+        return 1
+    fi
 
     if [[ "${teamID}" != "${EXPECTED_DIALOG_TEAM_ID}" ]]; then
         logMe "ERROR: swiftDialog Team ID verification FAILED (expected ${EXPECTED_DIALOG_TEAM_ID}, got '${teamID}'). Aborting install."

@@ -51,7 +51,12 @@ if ! curl -L --fail --silent --show-error -o "$PKG_PATH" "$URL"; then
     exit 1
 fi
 
-teamID=$(spctl -a -vv -t install "$PKG_PATH" 2>&1 | awk '/origin=/ {print $NF}' | tr -d '()')
+spctlOut=$(spctl -a -vv -t install "$PKG_PATH" 2>&1)
+teamID=$(awk '/origin=/ {print $NF}' <<< "$spctlOut" | tr -d '()')
+if [[ "$spctlOut" != *": accepted"* ]]; then
+    echo "ERROR: Microsoft 365 package was not accepted by Gatekeeper, nothing was changed"
+    exit 1
+fi
 if [ "$teamID" != "$EXPECTED_TEAM_ID" ]; then
     echo "ERROR: Microsoft 365 package failed Team ID verification (expected $EXPECTED_TEAM_ID, got '$teamID'), nothing was changed"
     exit 1

@@ -4,8 +4,8 @@
 #
 #                    Author : Isaac Davenport
 #                   Created : 09-03-2025
-#             Last Modified : 08-29-2026
-#                   Version : 1.6
+#             Last Modified : 12-13-2026
+#                   Version : 1.7
 #               Tested with : macOS 26.5.2
 #
 #   1.5: swiftDialog now self-installs/updates from GitHub (Team ID verified)
@@ -15,6 +15,13 @@
 #   1.6: Dialog icon is now Jamf parameter $4 rather than a hardcoded
 #        organisation-specific jamfcloud branding URL, with a generic SF
 #        Symbol fallback so the script runs unmodified anywhere.
+#   1.7: Review fixes. Quitting or killing a dialog can no longer skip a
+#        forced restart (only Defer defers). Follow-up notices run as the
+#        user and time out, so a policy can't hang on an unanswered alert.
+#        Restarts ask apps to quit first, then force after 2 minutes.
+#        Only this script's own dialogs are closed at start, not every
+#        swiftDialog window. swiftDialog installs also require spctl
+#        "accepted", not just a matching Team ID.
 #
 #   Jamf parameters:
 #     $4  (optional) dialog icon - a branding-image URL, file path, or
@@ -69,10 +76,15 @@ install_dialog () {
         return 1
     fi
 
-    local teamID
-    teamID=$(spctl -a -vv -t install "${tempDirectory}/Dialog.pkg" 2>&1 \
-        | awk '/origin=/ {print $NF }' | tr -d '()')
+    local spctlOut teamID
+    spctlOut=$(spctl -a -vv -t install "${tempDirectory}/Dialog.pkg" 2>&1)
+    teamID=$(awk '/origin=/ {print $NF }' <<< "${spctlOut}" | tr -d '()')
 
+    if [[ "${spctlOut}" != *": accepted"* ]]; then
+        logMe "ERROR: swiftDialog package was not accepted by Gatekeeper. Aborting install."
+        /bin/rm -rf "${tempDirectory}"
+        return 1
+    fi
     if [[ "${teamID}" != "${EXPECTED_DIALOG_TEAM_ID}" ]]; then
         logMe "ERROR: swiftDialog Team ID verification FAILED (expected ${EXPECTED_DIALOG_TEAM_ID}, got '${teamID}'). Aborting install."
         /bin/rm -rf "${tempDirectory}"
@@ -148,11 +160,37 @@ check_swift_dialog () {
 }
 
 ###############################################################################
+# Helpers
+###############################################################################
+
+# Every dialog this script shows carries this command file, so the next run
+# can close its own leftover windows without touching other tools' dialogs.
+COMMAND_FILE="/var/tmp/RestartMac.dialog"
+
+as_user () {
+    launchctl asuser "$USER_ID" sudo -u "$CURRENT_USER" "$@"
+}
+
+notice () {
+    # notice <title> <message> - a plain alert as the user, gone after 60s
+    as_user osascript -e "display dialog \"$2\" with title \"$1\" buttons {\"OK\"} default button \"OK\" giving up after 60" >/dev/null 2>&1
+}
+
+restart_mac () {
+    # Ask every app to quit (the user can still save), then force the
+    # restart if the Mac is still up 2 minutes later.
+    as_user osascript -e 'tell application "loginwindow" to «event aevtrrst»' >/dev/null 2>&1
+    sleep 120
+    logMe "Still running after the graceful restart request; forcing restart."
+    shutdown -r now
+}
+
+###############################################################################
 # Main
 ###############################################################################
 
-# Kill pending Dialog
-killall Dialog 2>/dev/null
+# Close this script's own dialog from an earlier run, if one is still open
+pkill -f -- "--commandfile ${COMMAND_FILE}" 2>/dev/null
 
 # Get current user
 CURRENT_USER=$(stat -f %Su /dev/console)
@@ -203,7 +241,8 @@ check_swift_dialog
 if [ "$uptime_days" -ge 7 ] && [ "$uptime_days" -le 13 ]; then
  echo "Uptime between 7 and 13 days. Dialog."
  afplay "/System/Library/Sounds/Funk.aiff" & disown
- launchctl asuser "$USER_ID" sudo -u "$CURRENT_USER" /usr/local/bin/dialog \
+ as_user "$SW_DIALOG" \
+ --commandfile "$COMMAND_FILE" \
  --title "Restart required" \
  --message "**${uptime_days} days without a reboot!** \n\nYour Mac needs to restart to stay within compliance. Important security updates may also be installed during the process. Please save your work and press Restart. If you press Defer, you'll be reminded again in 24 hours.\n\nPlease note that if the timer reaches zero, your computer will be automatically restarted. Thank you for your cooperation." \
  --icon "$DIALOG_ICON" \
@@ -219,14 +258,17 @@ if [ "$uptime_days" -ge 7 ] && [ "$uptime_days" -le 13 ]; then
 
 elif [ "$uptime_days" -ge 14 ]; then
  echo "Uptime greater than 14 days. Last warning dialog."
- osascript -e "set volume output volume 80 --100%"
+ as_user osascript -e "set volume output volume 80"
  afplay "/System/Library/Sounds/Sosumi.aiff" & disown
  sleep 0.2
  afplay "/System/Library/Sounds/Sosumi.aiff" & disown
  sleep 0.4
  afplay "/System/Library/Sounds/Sosumi.aiff" & disown
 
- launchctl asuser "$USER_ID" sudo -u "$CURRENT_USER" /usr/local/bin/dialog \
+ # Times out after 5 minutes, so an unattended Mac still gets the countdown
+ as_user "$SW_DIALOG" \
+ --commandfile "$COMMAND_FILE" \
+ --timer 300 \
  --title "Restart required" \
  --message "**${uptime_days} days without a reboot!** \n\nYour Mac needs to restart to stay within compliance. Important security updates may also be installed during the process.\n\n**After pressing I understand, you will have 10 minutes to restart your computer.**" \
  --icon "$DIALOG_ICON" \
@@ -237,7 +279,8 @@ elif [ "$uptime_days" -ge 14 ]; then
  --blurscreen \
  --ontop
 
- launchctl asuser "$USER_ID" sudo -u "$CURRENT_USER" /usr/local/bin/dialog \
+ as_user "$SW_DIALOG" \
+ --commandfile "$COMMAND_FILE" \
  --title none \
  --message "Your computer will restart when the timer reaches zero. Please save your work now." \
  --button1text "Restart now" \
@@ -248,29 +291,31 @@ elif [ "$uptime_days" -ge 14 ]; then
  --icon none \
  --ontop
  dialogResults=$?
+ # No defer at this tier: quitting or killing the countdown still restarts
+ if [ "$dialogResults" != "0" ] && [ "$dialogResults" != "4" ]; then
+  echo "Countdown closed early (exit ${dialogResults}); restarting anyway"
+  dialogResults=4
+ fi
 fi
 
 if [ "$dialogResults" = "0" ]; then
- # Button pressed. Graceful restart. Unsaved documents will stop the process.
  echo "Restart pressed"
  sleep 5
- shutdown -r now
+ restart_mac
 elif [ "$dialogResults" = "2" ]; then
- # Dialog canceled.
  echo "Defer pressed"
  afplay "/System/Library/Sounds/Funk.aiff" & disown
- osascript -e 'display dialog "You will be reminded again in 24 hours." with title "Restart Deferred" buttons {"OK"} default button "OK"'
+ notice "Restart Deferred" "You will be reminded again in 24 hours."
 elif [ "$dialogResults" = "4" ]; then
- # Timer expired. Graceful restart only.
  echo "Timer expired, restarting now"
- afplay "/System/Library/Sounds/Sosumi.aiff"  & disown
- osascript -e 'display dialog "Your Mac will restart soon to stay within compliance and apply latest patches." with title "Restart Required" buttons {"OK"} default button "OK"'
+ afplay "/System/Library/Sounds/Sosumi.aiff" & disown
+ notice "Restart Required" "Your Mac will restart soon to stay within compliance and apply the latest patches." &
  sleep 15
- shutdown -r now
+ restart_mac
+elif [ "$dialogResults" = "10" ]; then
+ # 7-13 days: the user quit the prompt (Cmd-Q). Same as Defer, without the notice.
+ echo "Prompt quit by the user; treated as Defer"
 else
- echo "${uptime_days}"
- echo "Could be an error in the dialog command"
- echo "Could be the process killed somehow."
- echo "Exit with an error code."
+ echo "Dialog exited with ${dialogResults} at ${uptime_days} days: not shown, or killed. No restart."
  exit "$dialogResults"
 fi
