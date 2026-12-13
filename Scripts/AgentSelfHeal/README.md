@@ -47,16 +47,18 @@ One pop-up per run, never a stack of them. Every app is listed with its own icon
 
 <img src="images/agent-health-ea.png" width="760">
 
-## The repair ladder
+## How A.S.H. works: W.R.E.N.C.H.
 
-For each required app: **installed, running, every configured check, minimum version.** Then it climbs only as far as it needs to, re-checking after each rung:
+Every run, for every required app, A.S.H. goes as far down this list as it needs to and no further. A healthy app stops at **W**.
 
-1. **Restart** with the app's `RestartCommand`. Fixes a stopped or wedged agent and costs nothing.
-2. **Reinstall** through the app's Jamf `InstallTrigger`. Covers missing, outdated and unlicensed agents, because the install policy carries the licence. Optionally asks first, with deferrals.
-3. **Count the failure.** At `MaxFailures` (default 3) the user is told and one escalation goes to the webhook. It keeps trying every day but doesn't alert again until the app recovers.
-4. **Start the clock.** The first time an app is seen broken, its compliance clock starts. Past `ComplianceDays` it is overdue: a second escalation, and the overdue pop-up at most every `OverdueReminderHours`.
-
-A healthy result at any point clears that app's counters, deferrals and clock.
+| | Step | What happens | Settings |
+|---|---|---|---|
+| **W** | **Watches** | Checks each required app: installed, running, every configured check (signed in, licensed, connected...), minimum version. Healthy means done. | `RequiredApps`, `Checks`, `MinimumVersion` |
+| **R** | **Repairs** | Climbs the repair ladder one rung at a time: first a restart (fixes a stopped or wedged agent, costs nothing), then a reinstall through the app's own Jamf install policy (covers missing, outdated and unlicensed agents, because the install policy carries the licence). | `RestartCommand`, `InstallTrigger` |
+| **E** | **Enforces** | The first time an app is seen broken, its compliance clock starts. After `MaxFailures` runs one escalation goes to Slack, Teams or your ticket queue with the serial and the failing checks. Past `ComplianceDays` it's overdue: a second escalation, and the Mac shows as `OVERDUE` for Conditional Access or reporting. | `MaxFailures`, `ComplianceDays`, `WebhookURL` |
+| **N** | **Nudges** | Talks to the user, once per run, in one pop-up: a reinstall prompt with deferrals, "fixed", "couldn't fix" with every support contact, and the red blurred-screen overdue reminder at most once a day. Return and Esc can't dismiss the ones that need reading. | `PromptBeforeReinstall`, `DeferralLimit`, `OverdueReminderHours`, persona and support keys |
+| **C** | **Checks** | Re-checks after every rung, so nothing is reported as fixed until it passes. Then runs recon, so the [AgentHealth](../../ExtensionAttributes/AgentHealth) and [AgentSelfHealStats](../../ExtensionAttributes/AgentSelfHealStats) EAs and their smart groups update straight away. | `CheckTimeoutSeconds` |
+| **H** | **Heals** | A passing app is forgotten: its counters, deferrals and compliance clock are cleared, the repair is counted for the stats EA (tickets avoided), and the user sees a green tick. | |
 
 Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `InstallTimeoutSeconds`), no stdin and no shell startup files, so a hung agent can't hang the policy or the recon that follows it.
 
