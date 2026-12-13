@@ -33,6 +33,6 @@ MsgBody="Dear employee..."
 # The body of the message.  Use like a text editor for line breaks."
 
 ######## Message Launcher ########
-WELCOME=$("$JHELPER" -windowType utility -heading "$MsgTitle" -iconSize $MsgIconSize -icon "$MsgIcon" -alignDescription natural -description "$MsgBody" -button1 "$MsgButton1")
+"$JHELPER" -windowType utility -heading "$MsgTitle" -iconSize $MsgIconSize -icon "$MsgIcon" -alignDescription natural -description "$MsgBody" -button1 "$MsgButton1" >/dev/null
 
 exit 0
