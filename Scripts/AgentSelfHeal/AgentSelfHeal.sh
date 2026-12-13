@@ -395,7 +395,10 @@ notify_user() {
   # Close this tool's pop-up from an earlier run, so ignored ones don't pile up
   /usr/bin/pkill -U "$CONSOLE_UID" -f -- "--commandfile ${NOTICE_MARKER}" 2>/dev/null
   height=$(( 200 + 60 * ${#report_items} ))
-  [[ "$level" != "fixed" && -n "$(support_line)" ]] && (( height += 40 ))
+  if [[ "$level" != "fixed" && -n "$(support_line)" ]]; then
+    (( height += 70 ))
+    (( height < 400 )) && height=400   # room for the message plus contacts
+  fi
   local title="$PERSONA_NAME" titlefont="size=17" position="bottomright"
   if [[ "$level" == "overdue" ]]; then
     (( height += 10 ))
