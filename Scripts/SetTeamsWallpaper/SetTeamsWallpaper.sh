@@ -51,8 +51,14 @@ if [ -d "$BACKGROUND_FOLDER" ]; then
 fi
 
 ### Ensure Teams background folder exists ###
+# Only inside an existing Teams container: creating the container as root
+# would leave Teams unable to use it. Teams creates it on first launch.
+if [ ! -d "$USER_HOME/Library/Containers/com.microsoft.teams2" ]; then
+    echo "New Teams has not been opened by $CURRENT_USER yet, exiting"
+    exit 0
+fi
 if [ ! -d "$BACKGROUND_FOLDER" ]; then
-    mkdir -p "$BACKGROUND_FOLDER"
+    sudo -u "$CURRENT_USER" mkdir -p "$BACKGROUND_FOLDER"
 fi
 
 ### Process and copy image ###

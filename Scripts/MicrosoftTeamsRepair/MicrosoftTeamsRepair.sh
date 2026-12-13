@@ -47,9 +47,10 @@ echo "Repairing Teams for $loggedInUser ($userHome)"
 runAsUser osascript -e 'tell application "Microsoft Teams" to quit' 2>/dev/null
 sleep 3
 
-if pgrep -x "Microsoft Teams" >/dev/null; then
+# New Teams' process is MSTeams; classic Teams was "Microsoft Teams"
+if pgrep -x "MSTeams" >/dev/null || pgrep -x "Microsoft Teams" >/dev/null; then
     echo "Teams did not quit cleanly, forcing"
-    killall "Microsoft Teams" 2>/dev/null
+    killall "MSTeams" "Microsoft Teams" 2>/dev/null
     sleep 2
 fi
 

@@ -22,7 +22,7 @@ failure_lines=()
 max_items=50
 count=0
 
-for f in "$appAutoPatchReceiptsFolder"/*/latest.json; do
+for f in "$appAutoPatchReceiptsFolder"/*/latest.json(N); do   # (N): no receipts is not an error
   [[ -f "$f" ]] || continue
 
   label="$(basename "$(dirname "$f")")"

@@ -30,32 +30,20 @@
 
 declare -a secure_token_enabled_users=()
 
-# Unpredictable temp path, cleaned up on any exit
-STYLESHEET=$(mktemp "/tmp/secure-token-stylesheet.XXXXXXXX") || {
-    echo "<result>Error: could not create temporary stylesheet</result>"
+# Local accounts (UID 500+) straight from the directory: no dependency on
+# the jamf binary, and no temp files
+users=$(dscl . list /Users UniqueID | awk '$2 >= 500 {print $1}')
+if [ -z "$users" ]; then
+    echo "<result>Error: could not list local users</result>"
     exit 0
-}
-trap 'rm -f "$STYLESHEET"' EXIT
-
-cat <<EOF >"$STYLESHEET"
-<?xml version="1.0" encoding="UTF-8"?>
-<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
-  <xsl:output method="text"/>
-  <xsl:template match="/">
-    <xsl:for-each select="users/user">
-      <xsl:value-of select="name"/>
-      <xsl:text>&#xa;</xsl:text>
-    </xsl:for-each>
-  </xsl:template>
-</xsl:stylesheet>
-EOF
+fi
 
 while read -r username; do
   # 2>&1 is required — sysadminctl reports status on stderr
   if [ "$(sysadminctl -secureTokenStatus "${username}" 2>&1 | awk -v user="${username}" '{if ($7=="ENABLED") print user}')" = "${username}" ]; then
     secure_token_enabled_users+=("${username}")
   fi
-done < <(/usr/local/bin/jamf listUsers -showAll | xsltproc "$STYLESHEET" -)
+done <<< "$users"
 
 if [ ! "${#secure_token_enabled_users[@]}" -eq 0 ]; then
   expanded_secure_token_enabled_users="${secure_token_enabled_users[*]}"

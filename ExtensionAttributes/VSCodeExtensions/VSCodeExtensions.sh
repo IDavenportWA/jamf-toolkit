@@ -26,7 +26,10 @@ codePath="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 
 # Check VS Code for installed extensions and include the current version installed
 if [[ -e "${codePath}" ]]; then
-    result=$(sudo -u "${loggedInUser}" "${codePath}" --list-extensions --show-versions)
+    case "${loggedInUser}" in
+        ""|root|loginwindow|_mbsetupuser) result="No user logged in" ;;
+        *) result=$(sudo -H -u "${loggedInUser}" "${codePath}" --list-extensions --show-versions) ;;
+    esac
 fi
 
 # If no extensions are found, return an appropriate value
