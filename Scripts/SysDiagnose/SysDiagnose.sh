@@ -43,7 +43,7 @@ if ! /usr/bin/sysdiagnose -u -f "$outputDir"; then
     exit 1
 fi
 
-# Hand the archive to the user — as root-owned it cannot be moved,
+# Hand the archive to the user - as root-owned it cannot be moved,
 # deleted or attached to a ticket without admin rights.
 find "$outputDir" -maxdepth 1 -name 'sysdiagnose_*' -newermt '-10 minutes' \
     -exec chown -R "$loggedInUser" {} \; 2>/dev/null

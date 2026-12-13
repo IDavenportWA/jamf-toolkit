@@ -11,7 +11,7 @@
 #   1.0: Initial versioned header. Downloads and installs the latest Firefox
 #        release from Mozilla, relaunching it afterward if it was running.
 #   1.1: No longer deletes /Applications/Firefox.app before the replacement
-#        is known to be good — a failed copy previously left the machine
+#        is known to be good - a failed copy previously left the machine
 #        with no browser. Now stages the new copy, swaps it in, and restores
 #        the original on failure. Added a curl failure check, fixed
 #        'hdiutil detach' being called with an empty mount point on the

@@ -10,7 +10,7 @@
 # Purpose:
 #   Jamf Pro Extension Attribute (EA) that reports every local user holding a
 #   secure token. On a FileVault volume only a secure-token-enabled account can
-#   unlock the disk at pre-boot, and standard inventory does not expose this —
+#   unlock the disk at pre-boot, and standard inventory does not expose this  - 
 #   a device can report as encrypted and compliant while the person using it is
 #   unable to unlock it after a restart.
 #
@@ -39,7 +39,7 @@ if [ -z "$users" ]; then
 fi
 
 while read -r username; do
-  # 2>&1 is required — sysadminctl reports status on stderr
+  # 2>&1 is required - sysadminctl reports status on stderr
   if [ "$(sysadminctl -secureTokenStatus "${username}" 2>&1 | awk -v user="${username}" '{if ($7=="ENABLED") print user}')" = "${username}" ]; then
     secure_token_enabled_users+=("${username}")
   fi

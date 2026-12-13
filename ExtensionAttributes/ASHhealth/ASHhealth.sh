@@ -15,7 +15,7 @@
 ###
 
 ################################################################################
-# AgentHealth.sh - Extension Attribute
+# ASHhealth.sh - Extension Attribute
 #
 # Reports whether every required app (EDR, VPN, DLP...) is actually doing its
 # job on this Mac, not just whether a package was once installed:
@@ -26,8 +26,8 @@
 #   Unhealthy: Zscaler (not connected, day 3 of 14)
 #   Unhealthy OVERDUE: Zscaler (not connected, day 16 of 14)
 #
-# Smart groups:  A.S.H. Health like Unhealthy  = the self-heal queue
-#                A.S.H. Health like OVERDUE  = out of compliance
+# Smart groups:  ASHhealth like Unhealthy  = the self-heal queue
+#                ASHhealth like OVERDUE  = out of compliance
 # Use "like Unhealthy", not "not like Healthy": Jamf's like is a
 # case-insensitive substring match, and "Unhealthy" contains "healthy".
 #
@@ -44,7 +44,7 @@ DOMAIN="com.github.idavenportwa.agentselfheal"
 STATE_PLIST="/Library/Management/AgentSelfHeal/state.plist"
 NOW="$(date +%s)"
 
-# >>> shared with ExtensionAttributes/AgentHealth (CI checks they match) >>>
+# >>> shared with ExtensionAttributes/ASHhealth (CI checks they match) >>>
 # run_cmd <seconds> <command> - run an admin-configured command with a hard
 # timeout, no stdin and no zsh startup files. Returns the command's status
 # (124 on timeout).
@@ -200,7 +200,7 @@ app_problems() {
 
   print -r -- "${(j:; :)problems}"
 }
-# <<< shared with ExtensionAttributes/AgentHealth <<<
+# <<< shared with ExtensionAttributes/ASHhealth <<<
 
 ################################################################################
 # Report

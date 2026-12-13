@@ -268,9 +268,9 @@ display_registration_card () {
   # poll loop via the command file.
   local focus_status="$1"
 
-  local message="${SD_DIALOG_GREETING} ${SD_FIRST_NAME} — a macOS notification will appear in the top right corner shortly. Click **Register** and sign in to complete Platform SSO registration."
+  local message="${SD_DIALOG_GREETING} ${SD_FIRST_NAME} - a macOS notification will appear in the top right corner shortly. Click **Register** and sign in to complete Platform SSO registration."
   if [[ "${focus_status}" == "on" ]]; then
-    message+="<br><br>**Focus Mode is on** — open Notification Center (click the clock, top-right) to find the prompt."
+    message+="<br><br>**Focus Mode is on** - open Notification Center (click the clock, top-right) to find the prompt."
   fi
 
   # Opens in the bottom-right corner (moveable) and is never repositioned,
@@ -301,9 +301,9 @@ display_registration_card () {
 card_show_success () {
   # Transform the card into a success state, hold briefly, then close it.
   dialog_cmd "progress: complete"
-  dialog_cmd "progresstext: Registration complete — you're all set."
+  dialog_cmd "progresstext: Registration complete - you're all set."
   dialog_cmd "icon: SF=checkmark.circle.fill,colour=auto"
-  dialog_cmd "message: Platform SSO registration finished successfully. You can close this window — it will close itself in a moment."
+  dialog_cmd "message: Platform SSO registration finished successfully. You can close this window - it will close itself in a moment."
   dialog_cmd "button1text: Close"
   dialog_cmd "button1: enable"
   sleep 4
@@ -533,7 +533,7 @@ while true; do
 
     # Mark complete, close the card, and end the script.
     card_show_success
-    logMe "INFO: SCRIPT COMPLETE — Platform SSO registration finished."
+    logMe "INFO: SCRIPT COMPLETE - Platform SSO registration finished."
     cleanup_and_exit 0
   fi
 
@@ -550,7 +550,7 @@ while true; do
   # Gentle in-card status update (rotates so it doesn't look frozen)
   remaining=$(( max_wait - elapsed ))
   if (( elapsed % 30 < interval )); then
-    dialog_cmd "progresstext: Still waiting — click Register on the macOS notification (top-right)."
+    dialog_cmd "progresstext: Still waiting - click Register on the macOS notification (top-right)."
   else
     dialog_cmd "progresstext: Waiting for registration to complete…"
   fi

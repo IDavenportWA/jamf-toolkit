@@ -14,4 +14,4 @@ Clears existing uploads, converts the source image to PNG, generates a thumbnail
 
 ## Notes
 
-The user's home is resolved via `dscl`, and the generated files are chowned to the user — as root-owned files Teams cannot manage them. Using `~` here would resolve to `/var/root` under a Jamf policy and silently do nothing.
+The user's home is resolved via `dscl`, and the generated files are chowned to the user - as root-owned files Teams cannot manage them. Using `~` here would resolve to `/var/root` under a Jamf policy and silently do nothing.

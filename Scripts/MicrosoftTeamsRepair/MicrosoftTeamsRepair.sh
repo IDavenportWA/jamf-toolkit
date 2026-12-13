@@ -11,7 +11,7 @@
 #   1.0: Initial versioned header. Quits Microsoft Teams, clears its cache
 #        directories, and relaunches it to resolve common Teams issues.
 #   1.1: Quit and relaunch now run in the user's session via launchctl
-#        asuser — previously 'open -a' ran as root, launching Teams in the
+#        asuser - previously 'open -a' ran as root, launching Teams in the
 #        wrong context. Home directory is read from dscl instead of assuming
 #        /Users/<name>. Added a force-quit fallback so caches are not
 #        deleted underneath a still-running Teams, and guards against

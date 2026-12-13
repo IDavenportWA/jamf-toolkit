@@ -10,14 +10,14 @@
 #
 #   1.0: Initial versioned header. Downloads and installs the latest Google
 #        Chrome release, warning the user before quitting/relaunching it.
-#   1.1: Fixed ordering — the install previously ran BEFORE the "Chrome will
+#   1.1: Fixed ordering - the install previously ran BEFORE the "Chrome will
 #        close" warning, so Chrome was replaced underneath a running instance
 #        and the user was warned after the fact. Now warns, quits, installs,
 #        then relaunches. User-facing dialogs and the relaunch run in the
 #        user's session rather than as root. Added download/install error
 #        handling and a quit fallback.
 #   1.2: Verifies the downloaded package is signed with Google's Apple
-#        Developer Team ID before it is handed to installer — the same check
+#        Developer Team ID before it is handed to installer - the same check
 #        the swiftDialog installers already do. Download and verification now
 #        happen BEFORE the user is warned, so a bad download never interrupts
 #        anyone. The package lands in a mktemp directory instead of a fixed
@@ -42,7 +42,7 @@ runAsUser() {
     fi
 }
 
-# Download and verify FIRST — nothing on the machine changes until the
+# Download and verify FIRST - nothing on the machine changes until the
 # package is known to be good, so a bad download never interrupts the user.
 echo "Downloading Google Chrome..."
 if ! curl -L --fail --silent --show-error -o "$PKG_PATH" "$URL"; then

@@ -12,7 +12,7 @@ Configures Jamf Connect Temporary User Permissions so standard users can elevate
 | `UserPromotionReason` | `true` | Elevation requires a typed justification |
 | `UserPromotionChoices` | list | Predefined reasons, for consistent logging |
 
-Expiry is enforced by the OS rather than by a cleanup script or anyone's diligence. The reason field is what turns this from a convenience feature into an auditable control — it answers "what is admin being used for", not just "who has it".
+Expiry is enforced by the OS rather than by a cleanup script or anyone's diligence. The reason field is what turns this from a convenience feature into an auditable control - it answers "what is admin being used for", not just "who has it".
 
 Pairs with [PrivilegeElevationReasons](../../ExtensionAttributes/PrivilegeElevationReasons), which surfaces the justifications into inventory.
 

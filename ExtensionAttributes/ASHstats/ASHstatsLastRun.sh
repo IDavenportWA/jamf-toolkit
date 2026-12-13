@@ -14,11 +14,11 @@
 ###
 
 ################################################################################
-# AgentSelfHealLastRun.sh - Extension Attribute (Data Type: Date)
+# ASHstatsLastRun.sh - Extension Attribute (Data Type: Date)
 #
 # When A.S.H. last finished a run on this Mac. Blank = never.
 #
-# Smart group:  A.S.H. Last Run  more than x days ago  3
+# Smart group:  ASHstats Last Run  more than x days ago  3
 #               = the self-heal policy has quietly stopped running here
 #               (scope fell off, Jamf check-in broken, script failing early).
 ################################################################################

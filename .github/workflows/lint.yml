@@ -27,10 +27,13 @@ jobs:
             echo "zsh -n $f"; zsh -n "$f"
           done
 
-      - name: AgentHealth EA matches AgentSelfHeal (shared block)
+      - name: ASHhealth EA matches AgentSelfHeal (shared block)
         run: |
           block() { sed -n '/^# >>> shared with/,/^# <<< shared with/p' "$1"; }
-          diff <(block Scripts/AgentSelfHeal/AgentSelfHeal.sh) <(block ExtensionAttributes/AgentHealth/AgentHealth.sh)
+          diff <(block Scripts/AgentSelfHeal/AgentSelfHeal.sh) <(block ExtensionAttributes/ASHhealth/ASHhealth.sh)
+
+      - name: A.S.H. example profile is the same in both places
+        run: cmp ConfigProfiles/ASH/ASH-DavenportLabs.example.mobileconfig Scripts/AgentSelfHeal/ASH-DavenportLabs.example.mobileconfig
 
       - name: Validate configuration profiles
         run: git ls-files '*.mobileconfig' '*.plist' | xargs xmllint --noout

@@ -10,7 +10,7 @@
 #   1.1: Prior version.
 #   1.2: The cleanup step used ~ while running as root, so it targeted
 #        /var/root and never removed anything. Now resolves the user's real
-#        home via dscl. Generated images are chowned to the user — as
+#        home via dscl. Generated images are chowned to the user - as
 #        root-owned files Teams could not manage them. Image path is now a
 #        Jamf parameter instead of a hardcoded site-specific path, and the
 #        script verifies sips actually produced an image.
@@ -23,7 +23,7 @@
 # This script copies a local image and sets it as a custom background
 # image for Microsoft Teams.
 
-### Source image — pass via Jamf parameter $4, or edit the default ###
+### Source image - pass via Jamf parameter $4, or edit the default ###
 LOCAL_IMAGE="${4:-/Library/Corp/Background.png}"
 
 ### Do not modify ###
@@ -84,7 +84,7 @@ cp "$IMAGE_PATH" "$IMAGE_THUMB_PATH"
 sips -Z 186 "$IMAGE_THUMB_PATH" -o "$IMAGE_THUMB_PATH" >/dev/null 2>&1
 sips -z 186 238 "$IMAGE_THUMB_PATH" -o "$IMAGE_THUMB_PATH" >/dev/null 2>&1
 
-# Hand ownership to the user — Teams runs as them and cannot manage
+# Hand ownership to the user - Teams runs as them and cannot manage
 # root-owned files in its own container.
 chown "$CURRENT_USER" "$IMAGE_PATH" "$IMAGE_THUMB_PATH"
 chown -R "$CURRENT_USER" "$BACKGROUND_FOLDER"

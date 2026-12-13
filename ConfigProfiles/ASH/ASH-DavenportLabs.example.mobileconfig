@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  A.S.H. example configuration profile: Davenport Labs (a sample company).
+  Upload it in Jamf Pro (Computers > Configuration Profiles > Upload), or paste
+  the inner settings into Application & Custom Settings with the domain
+  com.github.idavenportwa.agentselfheal.
+
+  Required on every Mac: Zscaler (running and connected, current),
+  CrowdStrike Falcon (running, licensed, current), Okta Verify for FastPass,
+  and FileVault. Users can report an app from Self Service.
+
+  Check commands differ between agent versions and tenants. Run each one by
+  hand on a test Mac (exit 0 = healthy) before you scope this profile.
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadDisplayName</key><string>A.S.H. (Agent Self-Heal)</string>
+  <key>PayloadDescription</key><string>Required apps and settings for A.S.H.</string>
+  <key>PayloadIdentifier</key><string>com.davenportlabs.ash</string>
+  <key>PayloadOrganization</key><string>Davenport Labs</string>
+  <key>PayloadScope</key><string>System</string>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadUUID</key><string>E2C054AB-7D0E-4492-BF51-A04204F93E9A</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadDisplayName</key><string>A.S.H. settings</string>
+      <key>PayloadIdentifier</key><string>com.davenportlabs.ash.settings</string>
+      <key>PayloadType</key><string>com.github.idavenportwa.agentselfheal</string>
+      <key>PayloadUUID</key><string>E8D6E001-EED8-4CF0-BAD8-D573A5CF7521</string>
+      <key>PayloadVersion</key><integer>1</integer>
+
+      <!-- The mascot and who users hear from. The pop-up layout never changes. -->
+      <key>PersonaName</key><string>A.S.H.</string>
+      <key>TeamName</key><string>the Davenport Labs IT team</string>
+      <!-- {app} is replaced with the app name, for a pre-filled ticket -->
+      <key>SupportURL</key><string>https://davenportlabs.atlassian.net/servicedesk/customer/portal/1?summary={app}</string>
+      <key>SupportChatURL</key><string>https://davenportlabs.slack.com/archives/it-help</string>
+      <key>SupportPhone</key><string>+1 (555) 010-0142</string>
+      <key>SupportEmail</key><string>it@davenportlabs.com</string>
+
+      <!-- Repair, escalate, deadline -->
+      <key>MaxFailures</key><integer>3</integer>
+      <key>ComplianceDays</key><integer>14</integer>
+      <key>OverdueReminderHours</key><integer>24</integer>
+      <key>OverdueNote</key><string>Okta may block company apps until it's fixed.</string>
+      <key>DeferralLimit</key><integer>3</integer>
+      <key>PromptTimeoutSeconds</key><integer>300</integer>
+      <key>NoticeTimeoutSeconds</key><integer>60</integer>
+      <key>WebhookURL</key><string>https://hooks.slack.com/services/REPLACE/ME</string>
+      <key>WebhookFormat</key><string>slack</string>
+
+      <!-- Users reporting an app (W.R.E.N.C.H. on demand). Off by default.
+           AppReportsSelfService: the app picker, from Self Service only.
+           AppReportsEverywhere:  also a "Report an app" button on every pop-up,
+                                  which runs the Self Service policy's trigger. -->
+      <key>AppReportsSelfService</key><true/>
+      <key>AppReportsEverywhere</key><false/>
+      <key>SelfServiceTrigger</key><string>ash-report</string>
+      <!-- Browse: users can pick any app in Finder and get the safe fixes
+           (privacy check, quit and reopen, cache and cookies, update) -->
+      <key>AppReportsBrowse</key><true/>
+      <!-- Update for a browsed app runs this Jamf trigger, if a policy has it -->
+      <key>BrowseInstallTrigger</key><string>install-{bundleid}</string>
+      <!-- Magic reboot: one-click refresh and restart, on every list -->
+      <key>MagicReboot</key><true/>
+      <!-- No SelfServiceApps key: the built-in Zoom, Teams, Slack and Chrome
+           list is used. Add the key to replace it. -->
+
+      <key>RequiredApps</key>
+      <array>
+        <dict>
+          <key>Name</key><string>Zscaler</string>
+          <key>Path</key><string>/Applications/Zscaler/Zscaler.app</string>
+          <key>ProcessName</key><string>Zscaler</string>
+          <key>MinimumVersion</key><string>4.5</string>
+          <key>Checks</key>
+          <array>
+            <dict>
+              <key>Label</key><string>tunnel not running</string>
+              <key>Command</key><string>/usr/bin/pgrep -xq ZscalerTunnel</string>
+            </dict>
+          </array>
+          <key>RestartCommand</key><string>/usr/bin/open -a /Applications/Zscaler/Zscaler.app</string>
+          <key>InstallTrigger</key><string>install-zscaler</string>
+          <key>PromptBeforeReinstall</key><true/>
+        </dict>
+        <dict>
+          <key>Name</key><string>CrowdStrike Falcon</string>
+          <key>Path</key><string>/Applications/Falcon.app/Contents/Resources/falconctl</string>
+          <key>Icon</key><string>SF=bird.fill,colour=#DC2626</string>
+          <key>VersionCommand</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | awk -F': *' 'tolower($1) ~ /^[[:space:]]*version$/ {print $2; exit}'</string>
+          <key>MinimumVersion</key><string>7.20</string>
+          <key>Checks</key>
+          <array>
+            <dict>
+              <key>Label</key><string>sensor not operational</string>
+              <key>Command</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | grep -qiE 'sensor operational:[[:space:]]*true'</string>
+            </dict>
+            <dict>
+              <key>Label</key><string>not licensed</string>
+              <key>Command</key><string>/Applications/Falcon.app/Contents/Resources/falconctl stats agent_info | grep -qiE 'agentID:[[:space:]]*[0-9a-f-]{8,}'</string>
+            </dict>
+          </array>
+          <key>RestartCommand</key><string>/Applications/Falcon.app/Contents/Resources/falconctl load</string>
+          <key>InstallTrigger</key><string>install-falcon</string>
+        </dict>
+        <dict>
+          <!-- FastPass needs Okta Verify installed and running. Add a check for
+               your tenant's device registration if you have one. -->
+          <key>Name</key><string>Okta Verify (FastPass)</string>
+          <key>Path</key><string>/Applications/Okta Verify.app</string>
+          <key>ProcessName</key><string>Okta Verify</string>
+          <key>RestartCommand</key><string>/usr/bin/open -a "/Applications/Okta Verify.app"</string>
+          <key>InstallTrigger</key><string>install-okta-verify</string>
+        </dict>
+        <dict>
+          <key>Name</key><string>FileVault</string>
+          <key>Path</key><string>/usr/bin/fdesetup</string>
+          <key>Icon</key><string>SF=lock.shield.fill,colour=#16A34A</string>
+          <key>Checks</key>
+          <array>
+            <dict>
+              <key>Label</key><string>FileVault off</string>
+              <key>Command</key><string>/usr/bin/fdesetup isactive</string>
+            </dict>
+          </array>
+          <!-- A Jamf policy with the Disk Encryption payload, custom trigger -->
+          <key>InstallTrigger</key><string>enable-filevault</string>
+        </dict>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

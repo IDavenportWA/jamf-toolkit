@@ -10,7 +10,7 @@
 #
 #   1.0: Initial versioned header. Sets the Mac's HostName, LocalHostName,
 #        and ComputerName based on its serial number.
-#   1.1: Serial number is now read from ioreg and validated — an empty read
+#   1.1: Serial number is now read from ioreg and validated - an empty read
 #        previously produced a device named just the prefix, applied to every
 #        affected Mac. Prefix is a Jamf parameter rather than hardcoded, and
 #        Jamf inventory is updated so the new name is reflected server-side.
@@ -20,14 +20,14 @@
 #
 ###
 
-# Name prefix — pass via Jamf parameter $4
+# Name prefix - pass via Jamf parameter $4
 PREFIX="${4:-Mac}"
 
 # Serial number, read directly from the IO registry
 serial=$(/usr/sbin/ioreg -c IOPlatformExpertDevice -d 2 \
     | awk -F'"' '/IOPlatformSerialNumber/ { print $4 }')
 
-# Refuse to name the machine after nothing — without this an empty read
+# Refuse to name the machine after nothing - without this an empty read
 # names every affected Mac identically.
 if [ -z "$serial" ]; then
     echo "ERROR: Could not determine serial number, leaving names unchanged"

@@ -14,14 +14,14 @@
 ###
 
 ################################################################################
-# AgentSelfHealRepairs.sh - Extension Attribute (Data Type: Integer)
+# ASHstatsRepairs.sh - Extension Attribute (Data Type: Integer)
 #
 # How many times A.S.H. fixed a required app on this Mac this
 # calendar month, by restart or reinstall, without a ticket.
 #
 # Fleet total = tickets the automation avoided this month: add the column in
 # an Advanced Computer Search, or export it.
-# Smart group:  A.S.H. Repairs  more than  4
+# Smart group:  ASHstats Repairs  more than  4
 #               = an app that keeps breaking here; fix the cause, not the agent.
 ################################################################################
 

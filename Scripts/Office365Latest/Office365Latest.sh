@@ -11,14 +11,14 @@
 #   1.0: Initial versioned header. Downloads and installs the latest
 #        Microsoft 365 release, warning open Office apps before quitting
 #        and relaunching them.
-#   1.1: Fixed ordering — the install previously ran BEFORE the "apps will
+#   1.1: Fixed ordering - the install previously ran BEFORE the "apps will
 #        close" warning, so Office was updated underneath running apps and
 #        the user was warned after the fact. Now warns, quits, installs,
 #        then relaunches only what was open. Dialogs and relaunches run in
 #        the user's session rather than as root. Added download/install
 #        error handling and a quit fallback.
 #   1.2: Verifies the downloaded package is signed with Microsoft's Apple
-#        Developer Team ID before it is handed to installer — the same check
+#        Developer Team ID before it is handed to installer - the same check
 #        the swiftDialog installers already do. Download and verification now
 #        happen BEFORE the user is warned, so a bad download never interrupts
 #        anyone. The package lands in a mktemp directory instead of a fixed
@@ -43,7 +43,7 @@ runAsUser() {
     fi
 }
 
-# Download and verify FIRST — nothing on the machine changes until the
+# Download and verify FIRST - nothing on the machine changes until the
 # package is known to be good, so a bad download never interrupts the user.
 echo "Downloading Microsoft 365..."
 if ! curl -L --fail --silent --show-error -o "$PKG_PATH" "$URL"; then
@@ -89,7 +89,7 @@ if [ ${#opened_apps[@]} -gt 0 ]; then
     done
     sleep 5
 
-    # Force only what ignored the quit — Office apps hold unsaved-work dialogs
+    # Force only what ignored the quit - Office apps hold unsaved-work dialogs
     for app in "${opened_apps[@]}"; do
         if pgrep -x "$app" >/dev/null; then
             echo "$app did not quit cleanly, forcing"

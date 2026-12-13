@@ -14,7 +14,7 @@
 ###
 
 ################################################################################
-# AgentSelfHealDeferrals.sh - Extension Attribute (Data Type: String)
+# ASHstatsDeferrals.sh - Extension Attribute (Data Type: String)
 #
 # How often the user pressed "Later" on a reinstall prompt this month, and
 # for which apps, most-deferred first.
@@ -23,7 +23,7 @@
 #   0 this month
 #   4 this month: Microsoft Teams 3, Zoom 1
 #
-# Smart group:  A.S.H. Deferrals  not like  0 this month
+# Smart group:  ASHstats Deferrals  not like  0 this month
 #               = users to talk to before their deferrals run out.
 ################################################################################
 

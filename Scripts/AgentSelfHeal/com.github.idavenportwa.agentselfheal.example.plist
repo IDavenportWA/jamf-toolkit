@@ -112,6 +112,10 @@
   <key>AppReportsSelfService</key><true/>
   <key>AppReportsEverywhere</key><false/>
   <key>SelfServiceTrigger</key><string>ash-report</string>
+  <!-- Browse for any app (safe fixes only), its update trigger, Magic reboot -->
+  <key>AppReportsBrowse</key><true/>
+  <key>BrowseInstallTrigger</key><string>install-{bundleid}</string>
+  <key>MagicReboot</key><true/>
   <key>SelfServiceApps</key>
   <array>
     <dict>

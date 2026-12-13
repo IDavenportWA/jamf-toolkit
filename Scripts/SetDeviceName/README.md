@@ -14,4 +14,4 @@ Reads the serial from `ioreg`, sets `HostName`, `LocalHostName` and `ComputerNam
 
 ## Notes
 
-The script aborts if the serial cannot be read — without that check an empty read names every affected Mac identically.
+The script aborts if the serial cannot be read - without that check an empty read names every affected Mac identically.

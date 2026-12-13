@@ -16,11 +16,11 @@ Everything is set in one configuration profile, the way [App Auto-Patch](https:/
 
 <img src="images/agent-self-heal.png" alt="Agent ASH" width="120" align="right">
 
-The app is **A.S.H.**, and so is the name on every pop-up. Its mascot is **Agent ASH**, which makes him Agent Agent Self-Heal. We know.
+The app is **A.S.H.** Its pop-ups are signed **Agent Self-Heal** by default, and its mascot is **Agent ASH**.
 
 The mascot is the part you theme. Give him your company's name, nickname and mascot with `PersonaName` and `PersonaIcon` (a duck in a hard hat, a whale with a wrench, whatever your users will recognise), and point him at your own support channels. The pop-up layout never changes, so users always know who's talking: they just meet "Agent Patch from the Contoso Service Desk" instead of a generic IT pop-up.
 
-| Default: A.S.H. | Themed: Agent Patch (ServiceNow) | Themed: Agent Fixit (Jira) |
+| Default: Agent Self-Heal | Themed: Agent Patch (ServiceNow) | Themed: Agent Fixit (Jira) |
 |---|---|---|
 | <img src="images/fixed.png" width="280"> | <img src="images/persona-agent-patch.png" width="280"> | <img src="images/persona-agent-fixit.png" width="280"> |
 
@@ -53,9 +53,20 @@ It's **off until you switch it on**, with one of two on/off flags at the top of 
 
 What it can fix:
 
-- **Per app:** camera or microphone not working (resets that app's camera and mic permissions, restarts the camera and sound services), screen sharing blank or blocked, running slow or stuck signing in (clears the app's caches), still broken (reinstalls it through its Jamf policy), plus any `CustomFixes` you add.
-- **This Mac:** no camera or sound in any app, websites or VPN won't connect (DNS flush and DHCP renew), printing stuck, and "check my security apps", which runs the whole W.R.E.N.C.H. pass on demand and reports back.
-- **Something else:** opens a ticket at `SupportURL`.
+- **Apps on your list** (`SelfServiceApps`): camera or microphone not working (resets that app's camera and mic permissions, restarts the camera and sound services), screen sharing blank or blocked, running slow or stuck signing in (clears the caches you list), still broken (reinstalls it through its Jamf policy), plus any `CustomFixes` you add.
+- **Any other app, with Browse:** a Finder window opens on Applications and the user picks the app. Only fixes that are safe for any app are offered:
+  - **Camera or mic not working:** checks FileVault is on, the camera isn't blocked by a profile, and the app isn't blocked from the camera, microphone or screen recording, then resets its camera and mic access so macOS asks again
+  - **Quit and reopen it**
+  - **Clear its cache and cookies:** only the folders named after the app's own bundle ID
+  - **Update or reinstall it:** App Store apps open App Store updates; others run `BrowseInstallTrigger` if a Jamf policy has it
+- **This Mac:** no camera or sound in any app, websites or VPN won't connect (DNS flush and DHCP renew), printing stuck, a privacy and security check, and "check my security apps", which runs the whole W.R.E.N.C.H. pass on demand and reports back.
+- **Magic reboot,** on every list: refreshes network caches, restarts the camera and sound services, clears stuck print jobs, then restarts the Mac. A one-click restart for users who don't restart often. Apps are asked to quit first, so nothing unsaved is lost.
+- **Something else:** opens a ticket at `SupportURL`, with the app's name filled in if the URL has `{app}` in it.
+
+| | |
+|---|---|
+| <img src="images/browse-fixes.png" width="420"> | <img src="images/magic-reboot.png" width="420"> |
+| Browse: the fixes for an app that isn't on the list | Magic reboot asks before it restarts |
 
 Zoom, Microsoft Teams, Slack and Google Chrome are built in. Fixes that restart an app ask it to quit first (the picker warns the user to save), and every choice is logged and counted in the state file.
 
@@ -64,13 +75,13 @@ Zoom, Microsoft Teams, Slack and Google Chrome are built in. Fixes that restart 
 | Piece | Job |
 |---|---|
 | Configuration profile | Domain `com.github.idavenportwa.agentselfheal`. The required apps and every setting below. [Every key, commented](com.github.idavenportwa.agentselfheal.example.plist), or a ready-to-upload [Davenport Labs profile](ASH-DavenportLabs.example.mobileconfig) (Zscaler, Falcon, Okta FastPass, FileVault, Self Service reports on) |
-| [AgentHealth](../../ExtensionAttributes/AgentHealth) EA | `Healthy (4 apps)`, `Unhealthy: Zscaler (not connected, day 3 of 14)` or `Unhealthy OVERDUE: ...` |
-| Smart groups | `A.S.H. Health like Unhealthy` (the repair queue), `A.S.H. Health like OVERDUE` (out of compliance) |
+| [ASHhealth](../../ExtensionAttributes/ASHhealth) EA | `Healthy (4 apps)`, `Unhealthy: Zscaler (not connected, day 3 of 14)` or `Unhealthy OVERDUE: ...` |
+| Smart groups | `ASHhealth like Unhealthy` (the repair queue), `ASHhealth like OVERDUE` (out of compliance) |
 | Policy | Runs this script, scoped to the Unhealthy group, recurring check-in, once per day |
 | Install policies | Your existing installs for each app, each with a custom trigger |
 | Self Service policy (optional) | Same script with `$5 = selfservice`, in Self Service, plus the custom trigger `ash-report` for the Report an app button. Needs one of the [report flags](#users-can-report-an-app-too-optional) on |
 
-<img src="images/agent-health-ea.png" width="760">
+<img src="images/ash-health-ea.png" width="760">
 
 ## How A.S.H. troubleshoots: W.R.E.N.C.H.
 
@@ -82,7 +93,7 @@ Every run, for every required app, A.S.H. goes as far down this list as it needs
 | **R** | **Repairs** | Climbs the repair ladder one rung at a time: first a restart (fixes a stopped or wedged agent, costs nothing), then a reinstall through the app's own Jamf install policy (covers missing, outdated and unlicensed agents, because the install policy carries the licence). | `RestartCommand`, `InstallTrigger` |
 | **E** | **Enforces** | The first time an app is seen broken, its compliance clock starts. After `MaxFailures` runs one escalation goes to Slack, Teams or your ticket queue with the serial and the failing checks. Past `ComplianceDays` it's overdue: a second escalation, and the Mac shows as `OVERDUE` for Conditional Access or reporting. | `MaxFailures`, `ComplianceDays`, `WebhookURL` |
 | **N** | **Nudges** | Talks to the user, once per run, in one pop-up: a reinstall prompt with deferrals, "fixed", "couldn't fix" with every support contact, and the red blurred-screen overdue reminder at most once a day. Return and Esc can't dismiss the ones that need reading. With the flags on, users can also report an app themselves. | `PromptBeforeReinstall`, `DeferralLimit`, `OverdueReminderHours`, persona and support keys |
-| **C** | **Checks** | Re-checks after every rung, so nothing is reported as fixed until it passes. Then runs recon, so the [AgentHealth](../../ExtensionAttributes/AgentHealth) and [AgentSelfHealStats](../../ExtensionAttributes/AgentSelfHealStats) EAs and their smart groups update straight away. | `CheckTimeoutSeconds` |
+| **C** | **Checks** | Re-checks after every rung, so nothing is reported as fixed until it passes. Then runs recon, so the [ASHhealth](../../ExtensionAttributes/ASHhealth) and [ASHstats](../../ExtensionAttributes/ASHstats) EAs and their smart groups update straight away. | `CheckTimeoutSeconds` |
 | **H** | **Heals** | A passing app is forgotten: its counters, deferrals and compliance clock are cleared, the repair is counted for the stats EA (tickets avoided), and the user sees a green tick. | |
 
 Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `InstallTimeoutSeconds`), no stdin and no shell startup files, so a hung agent can't hang the policy or the recon that follows it.
@@ -118,10 +129,10 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 
 | Key | Default | Purpose |
 |---|---|---|
-| `PersonaName` | `A.S.H.` | The mascot's name: pop-up title |
+| `PersonaName` | `Agent Self-Heal` | The mascot's name: pop-up title |
 | `PersonaIcon` | the Agent ASH icon | The mascot's picture: URL, file path or `SF=symbol,colour=#hex` |
 | `TeamName` | `IT` | "The Contoso Service Desk has the details" |
-| `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button |
+| `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button. `{app}` is replaced with the app's name |
 | `SupportChatURL` | | Slack or Teams channel link |
 | `SupportPhone` / `SupportEmail` | | Shown when set |
 | `OverdueNote` | "Access to company apps may be blocked until it's fixed." | Second line of the overdue pop-up |
@@ -153,14 +164,17 @@ Off by default. See [Users can report an app too](#users-can-report-an-app-too-o
 | `AppReportsSelfService` | `false` | The app picker opens when run from Self Service (`$5 = selfservice`) |
 | `AppReportsEverywhere` | `false` | Also a **Report an app** button on every pop-up; turns on the one above |
 | `SelfServiceTrigger` | `ash-report` | Custom trigger of the Self Service policy, for the Report an app button |
+| `AppReportsBrowse` | `true` | A **Browse** button for apps that aren't on the list |
+| `BrowseInstallTrigger` | | Jamf trigger for updating a browsed app; `{bundleid}` is filled in. Blank = Update tells the user to contact IT (App Store apps always open App Store updates) |
+| `MagicReboot` | `true` | Magic reboot on every list |
 | `SelfServiceApps` | Zoom, Teams, Slack, Chrome | Array, one dictionary per app: `Name`, `Path`, `BundleID`, `ProcessName`, `InstallTrigger`, `CachePaths` (relative to the user's home, inside `~/Library` only), `CustomFixes` |
 | `CustomFixes` | | Per app, an array of `Label`, `Command`, `RunAsUser`, `QuitFirst`, `DoneMessage` |
 
 ### Escalation payload (`json`)
 
 ```json
-{"text":"A.S.H.: Zscaler is still broken on MBP-0142 (C02XXXXXXXX) after 3 repair runs, day 4. Problems: not connected",
- "persona":"A.S.H.","app":"Zscaler","serial":"C02XXXXXXXX","computer":"MBP-0142",
+{"text":"Agent Self-Heal: Zscaler is still broken on MBP-0142 (C02XXXXXXXX) after 3 repair runs, day 4. Problems: not connected",
+ "persona":"Agent Self-Heal","app":"Zscaler","serial":"C02XXXXXXXX","computer":"MBP-0142",
  "failedRuns":3,"day":4,"overdue":false,"problems":"not connected"}
 ```
 
@@ -168,10 +182,11 @@ Off by default. See [Users can report an app too](#users-can-report-an-app-too-o
 
 ## Notes
 
+- **Reading app privacy settings needs Full Disk Access** for the Jamf binary (a PPPC profile). Without it the privacy check says so and resets camera and mic access anyway.
 - **Falcon's restart rung is `falconctl load` only.** Uninstall protection blocks `unload` without a maintenance token, and `load` is harmless on a running sensor. Most other agents want `launchctl kickstart -k system/<label>`.
 - **Check the `falconctl stats` strings against your sensor version** before trusting the result. CrowdStrike has changed that output between releases.
 - **Commands in the profile run as root.** Treat the profile like a script: scope who can edit it in Jamf. Without MDM, a `/Library/Preferences` copy is only read if it is owned by root and not writable by anyone else.
 - The EA and this script share one block of code. CI fails if the two drift apart.
-- State lives in `/Library/Management/AgentSelfHeal/state.plist`; a healthy Mac only stores its last-run time there. Monthly repair and deferral counts feed the [AgentSelfHealStats](../../ExtensionAttributes/AgentSelfHealStats) EAs. Log: `/var/log/AgentSelfHeal.log` (root only). Exit `0` = everything healthy or repaired, `1` = something is still broken.
+- State lives in `/Library/Management/AgentSelfHeal/state.plist`; a healthy Mac only stores its last-run time there. Monthly repair and deferral counts feed the [ASHstats](../../ExtensionAttributes/ASHstats) EAs. Log: `/var/log/AgentSelfHeal.log` (root only). Exit `0` = everything healthy or repaired, `1` = something is still broken.
 - Requires [swiftDialog](https://github.com/swiftDialog/swiftDialog) for the pop-ups; without it, repairs and escalation still run.
 - **How it was tested:** on a personal Mac with no CrowdStrike or Defender, so the screenshots use Zoom, Teams, Chrome and Outlook as stand-in required apps (real installed apps, real icons) with simulated health checks and install policies. Covered: healthy, restart fixes, reinstall fixes, deferral and timeout, escalate once, overdue and the daily reminder throttle, hung checks, non-Latin app names, and valid JSON for all three webhook formats. An independent code review's findings were fixed before release. Pilot it on a test group first.

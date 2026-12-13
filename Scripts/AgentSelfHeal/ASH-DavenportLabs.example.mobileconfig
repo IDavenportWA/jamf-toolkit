@@ -35,7 +35,8 @@
       <!-- The mascot and who users hear from. The pop-up layout never changes. -->
       <key>PersonaName</key><string>A.S.H.</string>
       <key>TeamName</key><string>the Davenport Labs IT team</string>
-      <key>SupportURL</key><string>https://davenportlabs.atlassian.net/servicedesk</string>
+      <!-- {app} is replaced with the app name, for a pre-filled ticket -->
+      <key>SupportURL</key><string>https://davenportlabs.atlassian.net/servicedesk/customer/portal/1?summary={app}</string>
       <key>SupportChatURL</key><string>https://davenportlabs.slack.com/archives/it-help</string>
       <key>SupportPhone</key><string>+1 (555) 010-0142</string>
       <key>SupportEmail</key><string>it@davenportlabs.com</string>
@@ -58,6 +59,13 @@
       <key>AppReportsSelfService</key><true/>
       <key>AppReportsEverywhere</key><false/>
       <key>SelfServiceTrigger</key><string>ash-report</string>
+      <!-- Browse: users can pick any app in Finder and get the safe fixes
+           (privacy check, quit and reopen, cache and cookies, update) -->
+      <key>AppReportsBrowse</key><true/>
+      <!-- Update for a browsed app runs this Jamf trigger, if a policy has it -->
+      <key>BrowseInstallTrigger</key><string>install-{bundleid}</string>
+      <!-- Magic reboot: one-click refresh and restart, on every list -->
+      <key>MagicReboot</key><true/>
       <!-- No SelfServiceApps key: the built-in Zoom, Teams, Slack and Chrome
            list is used. Add the key to replace it. -->
 

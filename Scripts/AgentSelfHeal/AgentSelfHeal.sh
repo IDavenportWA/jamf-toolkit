@@ -15,9 +15,10 @@
 #        with each app's own icon, support contacts, Slack/Teams webhook
 #        formats, timeouts on every check, hardening from code review.
 #   1.2: Records last run, monthly repairs and deferrals for the
-#        AgentSelfHealStats Extension Attributes.
-#   1.3: Self Service mode: pick an app and a problem (camera/mic, screen
-#        sharing, cache, reinstall, network, printing). Pop-up wording fixes.
+#        ASHstats Extension Attributes.
+#   1.3: Users can report an app (from Self Service or every pop-up, both
+#        off by default): pick an app, or Browse for any app, then a fix.
+#        Privacy check, cache and cookies, Magic reboot, pre-filled tickets.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -51,9 +52,9 @@
 #      OverdueReminderHours
 #   6) ONE pop-up per run, every app with its own icon: fixed (green tick),
 #      broken (yellow), overdue (red X), plus how to reach the support team
-#   7) Recon once at the end so the AgentHealth smart groups update
+#   7) Recon once at the end so the ASHhealth smart groups update
 #
-# Scope it to the smart group  A.S.H. Health  like  Unhealthy , recurring
+# Scope it to the smart group  ASHhealth  like  Unhealthy , recurring
 # check-in, once per day.
 ################################################################################
 
@@ -109,7 +110,7 @@ state_set() {
 
 pause() { [[ -n "$DRY_RUN" ]] || sleep "$1"; }
 
-# >>> shared with ExtensionAttributes/AgentHealth (CI checks they match) >>>
+# >>> shared with ExtensionAttributes/ASHhealth (CI checks they match) >>>
 # run_cmd <seconds> <command> - run an admin-configured command with a hard
 # timeout, no stdin and no zsh startup files. Returns the command's status
 # (124 on timeout).
@@ -265,9 +266,9 @@ app_problems() {
 
   print -r -- "${(j:; :)problems}"
 }
-# <<< shared with ExtensionAttributes/AgentHealth <<<
+# <<< shared with ExtensionAttributes/ASHhealth <<<
 
-PERSONA_NAME="$(pref PersonaName "A.S.H.")"
+PERSONA_NAME="$(pref PersonaName "Agent Self-Heal")"
 PERSONA_ICON="$(pref PersonaIcon "$DEFAULT_ICON")"
 TEAM_NAME="$(pref TeamName "IT")"
 SUPPORT_URL="$(pref SupportURL)"
@@ -287,6 +288,9 @@ STICKY_ESCALATION="$(pref EscalationNeedsClick true)"
 APP_REPORTS_SELF_SERVICE="$(pref AppReportsSelfService "$APP_REPORTS_SELF_SERVICE")"
 APP_REPORTS_EVERYWHERE="$(pref AppReportsEverywhere "$APP_REPORTS_EVERYWHERE")"
 SS_TRIGGER="$(pref SelfServiceTrigger "ash-report")"
+BROWSE_ON="$(pref AppReportsBrowse true)"
+BROWSE_TRIGGER="$(pref BrowseInstallTrigger)"
+MAGIC_REBOOT="$(pref MagicReboot true)"
 is_on "$APP_REPORTS_EVERYWHERE" && APP_REPORTS_SELF_SERVICE="on"
 REMINDER_HOURS="$(pref OverdueReminderHours 24)"
 WARNING_SOUND="$(pref WarningSound /System/Library/Sounds/Funk.aiff)"
@@ -534,7 +538,7 @@ report() {
   report_names+=("$2 ($4)")
 }
 
-# Fleet stats for the AgentSelfHealStats Extension Attributes. Underscore
+# Fleet stats for the ASHstats Extension Attributes. Underscore
 # keys can't collide with app ids (letters and digits only), and all_clear
 # never touches them. Kept for this month and the two before it.
 MONTH="$(/bin/date -r "$NOW" +%Y-%m)"
@@ -799,6 +803,12 @@ fix_label() {
     Network)           print -r -- "Websites or VPN won't connect" ;;
     Printing)          print -r -- "Printing is stuck" ;;
     CheckRequiredApps) print -r -- "Check my security apps" ;;
+    PrivacyCheck)      print -r -- "Camera or mic not working" ;;
+    MacPrivacy)        print -r -- "Check privacy and security settings" ;;
+    Relaunch)          print -r -- "Quit and reopen it" ;;
+    ClearCacheCookies) print -r -- "Clear its cache and cookies" ;;
+    Update)            print -r -- "Update or reinstall it" ;;
+    MagicReboot)       print -r -- "Magic reboot" ;;
     Ticket)            print -r -- "Something else: open a ticket" ;;
   esac
 }
@@ -867,13 +877,20 @@ restart_av() {
 # clear_paths <index> - delete the app's CachePaths in the user's home.
 # Each entry must be under Library/ and resolve inside ~/Library.
 clear_paths() {
-  local n i rel m home removed=0
-  home="$(/usr/bin/dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')"
-  [[ -n "$home" && -d "$home/Library" ]] || return 1
+  local n i rels=()
   n="$(ss "$1" CachePaths 0)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
-  for (( i = 0; i < n; i++ )); do
-    rel="$(ss "$1" "CachePaths.$i")"
-    [[ "$rel" == Library/* && "$rel" != *..* ]] || { log "Skipped unsafe CachePaths entry: $rel" >&2; continue; }
+  for (( i = 0; i < n; i++ )); do rels+=("$(ss "$1" "CachePaths.$i")"); done
+  clear_rels "${rels[@]}"
+}
+
+# clear_rels <path relative to the user's home>... - delete each match.
+# Each entry must be under Library/ and resolve inside ~/Library.
+clear_rels() {
+  local rel m home removed=0
+  home="$(user_home)"
+  [[ -n "$home" && -d "$home/Library" ]] || return 1
+  for rel in "$@"; do
+    [[ "$rel" == Library/?* && "$rel" != *..* ]] || { log "Skipped unsafe cache path: $rel" >&2; continue; }
     for m in "$home"/${~rel}(N); do
       [[ "${m:A}" == "$home"/Library/?* ]] || continue
       /bin/rm -rf -- "$m" && (( removed++ ))
@@ -882,7 +899,116 @@ clear_paths() {
   print -r -- "$removed"
 }
 
-# run_fix <app index or -1 for This Mac> <fix id or custom:N>
+user_home() {
+  /usr/bin/dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}'
+}
+
+# urlencode <text> - for the {app} placeholder in SupportURL
+urlencode() {
+  local s="$1" o="" c k
+  for (( k = 1; k <= ${#s}; k++ )); do
+    c="${s[k]}"
+    if [[ "$c" == [A-Za-z0-9._~-] ]]; then o+="$c"; else o+="$(printf '%%%02X' "'$c")"; fi
+  done
+  print -r -- "$o"
+}
+
+# choose_app - a Finder open panel on /Applications, as the user.
+# Prints the chosen .app path; returns 1 if cancelled.
+choose_app() {
+  as_user /usr/bin/osascript \
+    -e 'with timeout of 600 seconds' \
+    -e 'tell me to activate' \
+    -e 'POSIX path of (choose file with prompt "Pick the app that is giving you trouble" of type {"com.apple.application-bundle"} default location (path to applications folder))' \
+    -e 'end timeout' 2>/dev/null
+}
+
+# browse_app - let the user pick any app; fills the BROWSE_* globals
+BROWSE_NAME="" BROWSE_BID="" BROWSE_PROC="" BROWSE_PATH=""
+browse_app() {
+  local p bid info
+  p="$(choose_app)" || return 1
+  p="${p%/}"
+  [[ "$p" == /*.app && -d "$p" ]] || return 1
+  info="$p/Contents/Info"
+  bid="$(/usr/bin/defaults read "$info" CFBundleIdentifier 2>/dev/null)"
+  # A real bundle ID only: it becomes part of the cache paths cleared below
+  [[ "$bid" =~ '^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$' ]] || { log "Self Service: ${p} has no usable bundle ID"; return 1; }
+  BROWSE_PATH="$p" BROWSE_BID="$bid"
+  BROWSE_PROC="$(/usr/bin/defaults read "$info" CFBundleExecutable 2>/dev/null)"
+  BROWSE_NAME="$(/usr/bin/defaults read "$info" CFBundleDisplayName 2>/dev/null)"
+  [[ -n "$BROWSE_NAME" ]] || BROWSE_NAME="${${p:t}%.app}"
+  BROWSE_NAME="$(csv_safe "$BROWSE_NAME")"
+}
+
+# privacy_check [bundle id] [app name] - FileVault, camera policy and the
+# app's camera, microphone and screen recording access. Resets camera and
+# microphone access, and screen recording only if it was turned off, so
+# macOS asks again. Sets PRIVACY_LINES (markdown).
+privacy_check() {
+  local bid="$1" name="$2" home db sdb q rows row svc val lines=() denied=()
+  if /usr/bin/fdesetup isactive >/dev/null 2>&1; then lines+=("FileVault is on"); else lines+=("**FileVault is off.** Your Mac's disk isn't encrypted"); fi
+  if [[ "$(/usr/bin/defaults read "/Library/Managed Preferences/com.apple.applicationaccess" allowCamera 2>/dev/null)" == 0 ]]; then
+    lines+=("**The camera is turned off by a company profile.** No app can use it")
+  else
+    lines+=("The camera isn't blocked by any company profile")
+  fi
+  if [[ -n "$bid" ]]; then
+    home="$(user_home)"
+    db="$home/Library/Application Support/com.apple.TCC/TCC.db"
+    sdb="/Library/Application Support/com.apple.TCC/TCC.db"
+    q="SELECT service, auth_value FROM access WHERE client='${bid}' AND service IN ('kTCCServiceCamera','kTCCServiceMicrophone','kTCCServiceScreenCapture');"
+    rows="$( { /usr/bin/sqlite3 -readonly "$db" "$q"; /usr/bin/sqlite3 -readonly "$sdb" "$q"; } 2>/dev/null)"
+    if [[ -z "$rows" ]] && ! /usr/bin/sqlite3 -readonly "$db" "SELECT 1;" >/dev/null 2>&1; then
+      lines+=("I couldn't read the privacy settings (Jamf needs Full Disk Access), so I reset camera and microphone anyway")
+    else
+      for row in ${(f)rows}; do
+        svc="${row%%|*}"; val="${row##*|}"
+        (( val == 0 )) && denied+=("${svc#kTCCService}")
+      done
+      if (( ${#denied} )); then
+        lines+=("**${name} was blocked from: ${(j:, :)denied}.** I've reset that")
+      else
+        lines+=("${name} isn't blocked from the camera, microphone or screen recording")
+      fi
+    fi
+    as_user /usr/bin/tccutil reset Camera "$bid" >/dev/null 2>&1
+    as_user /usr/bin/tccutil reset Microphone "$bid" >/dev/null 2>&1
+    if (( ${denied[(I)ScreenCapture]} )); then
+      as_user /usr/bin/tccutil reset ScreenCapture "$bid" >/dev/null 2>&1
+      /usr/bin/tccutil reset ScreenCapture "$bid" >/dev/null 2>&1
+    fi
+  fi
+  PRIVACY_LINES="- ${(pj:<br>- :)lines}"
+}
+
+# magic_reboot - tidy up, then a normal restart (apps are asked to quit,
+# so the user can still save). Needs the progress card open.
+REBOOT_CMD='tell application "loginwindow" to «event aevtrrst»'
+magic_reboot() {
+  progress_say "progresstext: Refreshing network caches"
+  /usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder 2>/dev/null; sleep 2
+  progress_say "progresstext: Restarting camera and sound services"
+  restart_av; sleep 2
+  progress_say "progresstext: Clearing stuck print jobs"
+  /usr/bin/cancel -a - 2>/dev/null; sleep 2
+  progress_say "progresstext: Restarting your Mac to clear memory and start fresh"
+  sleep 3
+  as_user /usr/bin/osascript -e "$REBOOT_CMD" >/dev/null 2>&1
+}
+
+# app_trigger <bundle id> - the Jamf trigger that installs an app picked
+# with Browse: a SelfServiceApps entry with that bundle ID, else
+# BrowseInstallTrigger with {bundleid} filled in, else nothing
+app_trigger() {
+  local i
+  for (( i = 0; i < SS_COUNT; i++ )); do
+    [[ "$(ss "$i" BundleID)" == "$1" ]] && { ss "$i" InstallTrigger; return; }
+  done
+  [[ -n "$BROWSE_TRIGGER" ]] && print -r -- "${BROWSE_TRIGGER//\{bundleid\}/$1}"
+}
+
+# run_fix <app index, -1 for This Mac, -2 for an app picked with Browse> <fix>
 #   returns 0 if it worked; sets FIX_MSG for the result card
 run_fix() {
   local i="$1" fix="$2" name bid proc app_path trigger cmd asuser n
@@ -890,6 +1016,9 @@ run_fix() {
   if (( i >= 0 )); then
     name="$(ss "$i" Name)"; bid="$(ss "$i" BundleID)"; proc="$(ss "$i" ProcessName)"
     app_path="$(ss "$i" Path)"; trigger="$(ss "$i" InstallTrigger)"
+  elif (( i == -2 )); then
+    name="$BROWSE_NAME"; bid="$BROWSE_BID"; proc="$BROWSE_PROC"; app_path="$BROWSE_PATH"
+    trigger="$(app_trigger "$bid")"
   fi
   if [[ -n "$DRY_RUN" ]]; then
     log "dryrun: would run $fix for ${name:-This Mac}"
@@ -922,6 +1051,40 @@ run_fix() {
       run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" >/dev/null 2>&1
       [[ -d "$app_path" ]] || return 1
       FIX_MSG="**${name} was reinstalled.**<br><br>Open it again and sign in if asked."
+      ;;
+    PrivacyCheck|MacPrivacy)
+      [[ "$fix" == PrivacyCheck ]] && quit_app "$bid" "$proc"
+      privacy_check "$bid" "$name"
+      [[ "$fix" == PrivacyCheck ]] && as_user /usr/bin/open "$app_path" >/dev/null 2>&1
+      FIX_MSG="**Here's what I checked${name:+ for ${name}}:**<br><br>${PRIVACY_LINES}"
+      [[ "$fix" == PrivacyCheck ]] && FIX_MSG+="<br><br>When macOS asks if ${name} can use the camera or microphone, choose **Allow**."
+      ;;
+    Relaunch)
+      quit_app "$bid" "$proc"
+      as_user /usr/bin/open "$app_path" >/dev/null 2>&1 || return 1
+      FIX_MSG="**${name} was quit and reopened.**<br><br>Try again."
+      ;;
+    ClearCacheCookies)
+      quit_app "$bid" "$proc"
+      n="$(clear_rels "Library/Caches/$bid" "Library/HTTPStorages/$bid" "Library/WebKit/$bid" \
+        "Library/Cookies/$bid.binarycookies" "Library/Containers/$bid/Data/Library/Caches" \
+        "Library/Containers/$bid/Data/Library/Cookies")" || return 1
+      as_user /usr/bin/open "$app_path" >/dev/null 2>&1
+      FIX_MSG="**${name}'s cache and cookies were cleared.**<br><br>${n} items removed. Your files weren't touched, but you may need to sign in again."
+      ;;
+    Update)
+      if [[ -e "$app_path/Contents/_MASReceipt/receipt" ]]; then
+        as_user /usr/bin/open "macappstore://showUpdatesPage" >/dev/null 2>&1
+        FIX_MSG="**${name} comes from the App Store.**<br><br>I've opened App Store updates. Click **Update** next to ${name} if it's there."
+      elif [[ -n "$trigger" ]]; then
+        quit_app "$bid" "$proc"
+        n="$(run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" 2>&1)"
+        [[ "$n" != *"No policies were found"* && -d "$app_path" ]] || return 1
+        FIX_MSG="**${name} was updated.**<br><br>Open it again and sign in if asked."
+      else
+        log "Self Service: no install policy for ${bid}"
+        return 1
+      fi
       ;;
     AudioVideo)
       restart_av
@@ -956,8 +1119,13 @@ run_fix() {
 }
 
 self_service() {
-  local names=() idx=() i n app labels actions sel rc label title info=()
-  [[ "$SUPPORT_URL" == https://* ]] && info=(--infobuttontext "Open a ticket" --infobuttonaction "$SUPPORT_URL")
+  local names=() idx=() i n app labels actions sel rc label title info=() url
+  # Browse opens a Finder panel for any app not on the list
+  if is_on "$BROWSE_ON"; then
+    info=(--infobuttontext "Browse...")
+  elif [[ "$SUPPORT_URL" == https://* ]]; then
+    info=(--infobuttontext "Open a ticket" --infobuttonaction "${SUPPORT_URL//\{app\}/}")
+  fi
   NOTIFY=true   # the user asked: show results even if automatic pop-ups are off
   if ! { [[ -n "$CONSOLE_UID" ]] && [[ -x "$SW_DIALOG" ]]; } || [[ "$CONSOLE_USER" == (|root|loginwindow|_mbsetupuser) ]]; then
     log "Self Service: nobody logged in or swiftDialog missing"; return 1
@@ -971,11 +1139,16 @@ self_service() {
 
   while true; do
     PICK_ICON="" PICK_HEIGHT=$(( 230 + 28 * ${#names} ))
-    sel="$(pick --message "**Which app is giving you trouble?**<br><br>Pick one and I'll show you what I can fix." \
+    sel="$(pick --message "**Which app is giving you trouble?**<br><br>Pick one and I'll show you what I can fix.$(is_on "$BROWSE_ON" && print -r -- " Not listed? Click **Browse** to find it.")" \
       --selecttitle "App",radio --selectvalues "${(j:,:)names}" --selectdefault "${names[1]}" \
       --button1text "Next" --button2text "Cancel" "${info[@]}")"; rc=$?
-    (( rc == 0 )) && [[ "$sel" =~ ^[0-9]+$ ]] && (( sel < ${#names} )) || { log "Self Service: closed"; return 0; }
-    app="${idx[$((sel + 1))]}"
+    if (( rc == 3 )) && is_on "$BROWSE_ON"; then
+      browse_app || continue
+      app=-2
+    else
+      (( rc == 0 )) && [[ "$sel" =~ ^[0-9]+$ ]] && (( sel < ${#names} )) || { log "Self Service: closed"; return 0; }
+      app="${idx[$((sel + 1))]}"
+    fi
 
     # Fixes on offer for this app
     labels=(); actions=()
@@ -992,13 +1165,21 @@ self_service() {
         labels+=("$(csv_safe "$(ss "$app" "CustomFixes.$i.Label" "Custom fix $((i + 1))")")"); actions+=("custom:$i")
       done
       PICK_ICON="$(ss "$app" Path)"
+    elif (( app == -2 )); then
+      # Not on the admin's list: only fixes that are safe for any app
+      title="$BROWSE_NAME"
+      for label in PrivacyCheck Relaunch ClearCacheCookies Update; do
+        labels+=("$(fix_label "$label")"); actions+=("$label")
+      done
+      PICK_ICON="$BROWSE_PATH"
     else
       title="this Mac"
-      for label in AudioVideo Network Printing CheckRequiredApps; do
+      for label in AudioVideo Network Printing MacPrivacy CheckRequiredApps; do
         labels+=("$(fix_label "$label")"); actions+=("$label")
       done
       PICK_ICON="SF=desktopcomputer,colour=#61D1CB"
     fi
+    is_on "$MAGIC_REBOOT" && { labels+=("$(fix_label MagicReboot)"); actions+=("MagicReboot"); }
     [[ "$SUPPORT_URL" == https://* ]] && { labels+=("$(fix_label Ticket)"); actions+=("Ticket"); }
 
     PICK_HEIGHT=$(( 250 + 28 * ${#labels} ))
@@ -1014,7 +1195,21 @@ self_service() {
   log "Self Service: ${CONSOLE_USER} chose ${title}: ${label}"
 
   if [[ "$fix" == "Ticket" ]]; then
-    as_user /usr/bin/open "$SUPPORT_URL" >/dev/null 2>&1
+    url="${SUPPORT_URL//\{app\}/$(urlencode "$title")}"
+    [[ -z "$DRY_RUN" ]] && as_user /usr/bin/open "$url" >/dev/null 2>&1
+    log "Self Service: opened $url"
+    return 0
+  fi
+  if [[ "$fix" == "MagicReboot" ]]; then
+    PICK_ICON="SF=sparkles,colour=#61D1CB" PICK_HEIGHT=260
+    pick --message "**Magic reboot**<br><br>I'll refresh a few things and restart your Mac. Save your work first: apps will ask before closing." \
+      --button1text "Restart now" --button2text "Not now" >/dev/null || { log "Self Service: magic reboot cancelled"; return 0; }
+    if [[ -n "$DRY_RUN" ]]; then log "dryrun: would refresh caches and restart"; return 0; fi
+    stat_bump SelfService "Magic reboot" MagicReboot
+    progress_open "Magic reboot" "Getting ready"
+    magic_reboot
+    sleep 60   # still here: an app asked to save, or the user cancelled
+    progress_done fail "**Your Mac didn't restart.**<br><br>An app may be waiting for you to save. Save your work, then restart from the Apple menu."
     return 0
   fi
   if [[ "$fix" == "CheckRequiredApps" ]]; then
@@ -1073,7 +1268,7 @@ if notify_user; then
   done
 fi
 
-# Heartbeat for the AgentSelfHealStats last-run EA, then tidy old stats
+# Heartbeat for the ASHstats last-run EA, then tidy old stats
 if [[ -z "$DRY_RUN" ]]; then
   state_set _LastRun -int "$NOW"
   prune_stats

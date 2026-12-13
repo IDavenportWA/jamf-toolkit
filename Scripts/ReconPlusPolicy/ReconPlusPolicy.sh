@@ -17,13 +17,13 @@
 #        window launches. Window auto-closes 15 seconds after all steps complete (user can
 #        still press Close sooner); guaranteed teardown so the script always
 #        ends.
-#   1.0: Initial version — jamf recon, killall jamf, jamf policy with live
+#   1.0: Initial version - jamf recon, killall jamf, jamf policy with live
 #        command output and per-step status in one swiftDialog window.
 #
 ###
 
 ################################################################################
-# Jamf Maintenance — swiftDialog
+# Jamf Maintenance - swiftDialog
 #
 # Runs:
 #   1. jamf recon
@@ -33,7 +33,7 @@
 # Displays live command output and success/failure status in one movable window.
 #
 # NOTE: Run manually (sudo) or via Self Service. Do NOT deploy as a
-# check-in-triggered policy — killall jamf kills the policy's own parent
+# check-in-triggered policy - killall jamf kills the policy's own parent
 # process and the policy log will stick at "Pending".
 ################################################################################
 
@@ -44,7 +44,7 @@
 DIALOG="/usr/local/bin/dialog"
 JAMF="/usr/local/bin/jamf"
 
-# Unpredictable paths — this runs as root, and swiftDialog reads the command
+# Unpredictable paths - this runs as root, and swiftDialog reads the command
 # file from the user's session, so both are created here and made readable
 # after validation below.
 COMMAND_FILE=$(mktemp "/var/tmp/jamf-maintenance-dialog.XXXXXX")
@@ -293,7 +293,7 @@ run_command() {
         set_list_status "$list_index" "success" "Completed"
         update_message "$display_name" "Command completed successfully."
     else
-        set_list_status "$list_index" "fail" "Failed — exit code $exit_code"
+        set_list_status "$list_index" "fail" "Failed - exit code $exit_code"
         update_message "$display_name" "Command failed with exit code $exit_code."
     fi
 
@@ -367,7 +367,7 @@ if pgrep -x "jamf" >/dev/null 2>&1; then
         set_list_status 1 "success" "Stopped"
         update_message "killall jamf" "Jamf processes stopped successfully."
     else
-        set_list_status 1 "fail" "Failed — exit code $KILL_EXIT_CODE"
+        set_list_status 1 "fail" "Failed - exit code $KILL_EXIT_CODE"
         update_message "killall jamf" \
             "${KILL_OUTPUT:-Unable to stop one or more Jamf processes.}"
     fi

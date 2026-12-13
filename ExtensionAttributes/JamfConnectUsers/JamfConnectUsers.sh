@@ -9,7 +9,7 @@
 #
 # Purpose:
 #   Jamf Pro Extension Attribute (EA) that reports which local accounts were
-#   created by Jamf Connect — that is, accounts backed by an identity provider
+#   created by Jamf Connect - that is, accounts backed by an identity provider
 #   rather than created locally. Useful for confirming Jamf Connect adoption
 #   across a fleet and for spotting machines still running purely local
 #   accounts after a rollout.
@@ -22,7 +22,7 @@
 # Changelog:
 #   1.0: Initial version.
 #   1.1: Added the standard author header. Suppressed stderr on the dscl and
-#        xmllint calls — accounts without the NetworkUser attribute (the
+#        xmllint calls - accounts without the NetworkUser attribute (the
 #        normal case for locally created users) made both commands write
 #        errors into the policy log on every inventory run.
 ###################################################################################################

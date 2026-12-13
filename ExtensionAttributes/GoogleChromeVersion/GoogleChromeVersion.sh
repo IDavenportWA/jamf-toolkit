@@ -17,9 +17,9 @@
 #
 # Changelog:
 #   1.0: Initial version.
-#   1.1: Fixed the error check. '[ ! ${?} ]' is always false — [ ! string ]
+#   1.1: Fixed the error check. '[ ! ${?} ]' is always false - [ ! string ]
 #        tests whether a string is empty, and "0" and "1" are both non-empty
-#        — so the -1 branch was unreachable and a failed read returned an
+#        - so the -1 branch was unreachable and a failed read returned an
 #        empty <result> instead. Now tests the exit status directly, treats
 #        an empty-but-successful read as an error, and suppresses the
 #        defaults stderr output so it does not land in the policy log.

@@ -4,7 +4,7 @@
 
 Reads every `latest.json` under `/Library/Management/AppAutoPatch/receipts/` and reports one line per title: `label | version | timestamp | exitCode | status`.
 
-Output is grouped under **Success:** and **Failure:** so a smart group can target devices with any failing title, rather than requiring someone to read a long success list carefully enough to spot the exceptions. Silent partial failure — one title failing on some machines for weeks — is the realistic failure mode of automated patching.
+Output is grouped under **Success:** and **Failure:** so a smart group can target devices with any failing title, rather than requiring someone to read a long success list carefully enough to spot the exceptions. Silent partial failure - one title failing on some machines for weeks - is the realistic failure mode of automated patching.
 
 ---
 

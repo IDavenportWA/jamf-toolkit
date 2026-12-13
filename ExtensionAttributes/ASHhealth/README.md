@@ -1,4 +1,4 @@
-# A.S.H. Health
+# ASHhealth
 
 **Reports whether every required app (EDR, VPN, DLP...) is actually working on this Mac, not just whether it was once installed.**
 
@@ -10,12 +10,12 @@ For each app in the [A.S.H.](../../Scripts/AgentSelfHeal) profile it checks: ins
 | `Unhealthy: Zscaler (not connected, day 3 of 14)` | Broken, inside the compliance deadline |
 | `Unhealthy OVERDUE: Zscaler (not connected, day 16 of 14)` | Broken past the deadline |
 
-<img src="../../Scripts/AgentSelfHeal/images/agent-health-ea.png" width="760">
+<img src="../../Scripts/AgentSelfHeal/images/ash-health-ea.png" width="760">
 
-It is the measuring half of A.S.H. Name it **A.S.H. Health** in Jamf:
+It is the measuring half of A.S.H. Name it **ASHhealth** in Jamf:
 
-- `A.S.H. Health` **like** `Unhealthy` is the repair queue (scope the self-heal policy to it)
-- `A.S.H. Health` **like** `OVERDUE` is the out-of-compliance list (reporting, Conditional Access, a nudge from a human)
+- `ASHhealth` **like** `Unhealthy` is the repair queue (scope the self-heal policy to it)
+- `ASHhealth` **like** `OVERDUE` is the out-of-compliance list (reporting, Conditional Access, a nudge from a human)
 
 ---
 

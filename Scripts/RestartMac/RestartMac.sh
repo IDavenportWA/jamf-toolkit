@@ -197,7 +197,7 @@ if [ "$uptime_days" -le 6 ]; then
  exit 0
 fi
 
-# A dialog WILL be shown — make sure swiftDialog is installed and current
+# A dialog WILL be shown - make sure swiftDialog is installed and current
 check_swift_dialog
 
 if [ "$uptime_days" -ge 7 ] && [ "$uptime_days" -le 13 ]; then
