@@ -33,7 +33,7 @@
       <key>PayloadVersion</key><integer>1</integer>
 
       <!-- The mascot and who users hear from. The pop-up layout never changes. -->
-      <key>PersonaName</key><string>A.S.H.</string>
+      <key>PersonaName</key><string>Agent Self-Heal</string>
       <key>TeamName</key><string>the Davenport Labs IT team</string>
       <!-- {app} is replaced with the app name, for a pre-filled ticket -->
       <key>SupportURL</key><string>https://davenportlabs.atlassian.net/servicedesk/customer/portal/1?summary={app}</string>

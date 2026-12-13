@@ -15,6 +15,21 @@ Upload it in Jamf Pro under **Computers > Configuration Profiles > Upload**, sco
 
 ---
 
+## What it looks like
+
+A dry run of A.S.H. reading this profile on a test Mac that has none of the three agents installed. FileVault is on, so it passes:
+
+<img src="images/profile-dry-run.png" width="760">
+
+The pop-ups users get with this profile's settings (support contacts, Self Service app list, Davenport Labs wording). The agents' broken states were simulated on a test Mac:
+
+| | | |
+|---|---|---|
+| <img src="../../Scripts/AgentSelfHeal/images/prompt.png" width="290"> | <img src="../../Scripts/AgentSelfHeal/images/couldnt-fix.png" width="290"> | <img src="../../Scripts/AgentSelfHeal/images/self-service-apps.png" width="290"> |
+| Zscaler asks before it reinstalls (`PromptBeforeReinstall`) | Couldn't fix: every support contact from the profile | Self Service: the apps users can report |
+
+---
+
 ## Notes
 
 - The same file is kept next to the script in [Scripts/AgentSelfHeal](../../Scripts/AgentSelfHeal/ASH-DavenportLabs.example.mobileconfig). CI fails if the two copies differ.
