@@ -1,58 +1,132 @@
-# Agent Self-Heal
+<p align="center"><img src="images/agent-self-heal-wordmark.png" alt="Agent Self-Heal" width="560"></p>
 
-**Repairs an unhealthy security agent automatically, and only opens a ticket once the automation has run out of moves.**
+**Keeps the apps a Mac must have (EDR, VPN, DLP, MDM agents) installed, running and current, and only opens a ticket once the automation has run out of moves.**
 
-A security agent that is installed but stopped, unlicensed or two versions behind still looks fine in a software inventory report. This is the pattern behind compliance work like the Infoblox 82% to 98% push: measure the agent's real health with an Extension Attribute, put every failing Mac into a smart group, and let a policy repair it on check-in. A person only gets involved after the same Mac has failed repair three times.
+A security agent that is installed but stopped, unlicensed or two versions behind still looks fine in a software inventory report. Agent Self-Heal checks what actually matters, repairs what it can on its own, tells the user in plain words, and hands the rest to the service desk with the details already filled in. It came out of compliance work that took a fleet from 82% to 98% compliant.
 
-It ships set up for CrowdStrike Falcon. The four health checks and the restart step are small functions in one block at the top, so pointing it at another agent (Defender, SentinelOne, a VPN client, an EDR) means editing that block and nothing else.
+Everything is set in one configuration profile, the way [App Auto-Patch](https://github.com/App-Auto-Patch/App-Auto-Patch) is configured: which apps are required, how to check and repair each one, how long users can put a reinstall off, the compliance deadline, and who the user hears from.
+
+<p align="center"><img src="images/overdue-blurscreen.png" alt="Overdue pop-up over a blurred screen" width="760"></p>
 
 ---
+
+## Every agent is a self-heal agent, with your name on it
+
+The agent is a persona, and the persona is yours to theme. Out of the box it's **Agent Self-Heal**. A service desk can rename it, give it their own icon and point it at their own support channels, so users meet "Agent Patch from the Contoso Service Desk" instead of a generic IT pop-up.
+
+| Default | Themed: Agent Patch (ServiceNow) | Themed: Agent Fixit (Jira) |
+|---|---|---|
+| <img src="images/fixed.png" width="280"> | <img src="images/persona-agent-patch.png" width="280"> | <img src="images/persona-agent-fixit.png" width="280"> |
+
+## What the user sees
+
+One pop-up per run, never a stack of them. Every app is listed with its own icon and status.
+
+| | |
+|---|---|
+| <img src="images/prompt.png" width="420"> | **Reinstall prompt.** Only for apps set to ask first. "Later" or letting the timer run out uses one deferral; when they are gone it reinstalls without asking. Return and Esc are disabled, so a user typing in Slack can't approve it by accident. |
+| <img src="images/fixed.png" width="420"> | **Fixed.** Green tick, nothing to do, closes itself after 60 seconds. |
+| <img src="images/couldnt-fix.png" width="420"> | **Couldn't fix.** Yellow, with the day count against the deadline and every support contact the profile sets. Stays until clicked. |
+| <img src="images/overdue.png" width="420"> | **Overdue.** Past the compliance deadline (14 days by default) the screen blurs, the title turns red, the agent gets a warning badge and a louder sound plays three times. Same pattern as the final warning in [RestartMac](../RestartMac). At most once a day. |
 
 ## How it fits together
 
 | Piece | Job |
 |---|---|
-| [AgentHealth](../../ExtensionAttributes/AgentHealth) EA | Reports `Healthy (version)` or `Unhealthy: not running; outdated (6.51 < 7.0)` |
-| Smart group | `AgentHealth` **like** `Unhealthy` |
-| Policy | Runs this script, scoped to that smart group, recurring check-in, once per day |
-| Install policy | Your existing agent install, with a custom trigger (passed as `$4`) |
+| Configuration profile | Domain `com.github.idavenportwa.agentselfheal`. The required apps and every setting below. [Example](com.github.idavenportwa.agentselfheal.example.plist) |
+| [AgentHealth](../../ExtensionAttributes/AgentHealth) EA | `Healthy (4 apps)`, `Unhealthy: Zscaler (not connected, day 3 of 14)` or `Unhealthy OVERDUE: ...` |
+| Smart groups | `AgentHealth like Unhealthy` (the repair queue), `AgentHealth like OVERDUE` (out of compliance) |
+| Policy | Runs this script, scoped to the Unhealthy group, recurring check-in, once per day |
+| Install policies | Your existing installs for each app, each with a custom trigger |
 
-A repaired Mac recons at the end of the run, drops out of the smart group and out of scope.
+<img src="images/agent-health-ea.png" width="760">
 
 ## The repair ladder
 
-Every run checks four things: **installed, running, licensed, at or above the minimum version.** Then it climbs only as far as it needs to, re-checking after each rung:
+For each required app: **installed, running, every configured check, minimum version.** Then it climbs only as far as it needs to, re-checking after each rung:
 
-1. **Restart** the agent. Fixes a stopped or wedged service and costs nothing.
-2. **Reinstall** through the Jamf policy in `$4`. Covers missing, outdated and unlicensed agents, because the install policy carries the licence.
-3. **Count the failure** in `/Library/Management/AgentSelfHeal/state.plist`.
-4. **Escalate once** when the count reaches `$5` (default 3): one JSON POST to the webhook in `$6`, with serial, computer name, failed run count and the failing checks. After that it keeps trying to repair but does not alert again until the agent recovers, so a broken Mac cannot flood the help desk channel.
+1. **Restart** with the app's `RestartCommand`. Fixes a stopped or wedged agent and costs nothing.
+2. **Reinstall** through the app's Jamf `InstallTrigger`. Covers missing, outdated and unlicensed agents, because the install policy carries the licence. Optionally asks first, with deferrals.
+3. **Count the failure.** At `MaxFailures` (default 3) the user is told and one escalation goes to the webhook. It keeps trying every day but doesn't alert again until the app recovers.
+4. **Start the clock.** The first time an app is seen broken, its compliance clock starts. Past `ComplianceDays` it is overdue: a second escalation, and the overdue pop-up at most every `OverdueReminderHours`.
 
-A healthy result at any point clears the counter and the escalation flag.
+A healthy result at any point clears that app's counters, deferrals and clock.
 
-## Escalation payload
+Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `InstallTimeoutSeconds`), no stdin and no shell startup files, so a hung agent can't hang the policy or the recon that follows it.
 
-```json
-{"agent":"CrowdStrike Falcon","serial":"C02XXXXXXXX","computer":"MBP-0142","failedRuns":3,"problems":"not running; not licensed"}
-```
+<img src="images/dry-run.png" width="760">
 
-Any endpoint that accepts a JSON POST works: a Power Automate HTTP trigger that opens a ticket, a Teams or Slack workflow, or a ticketing system's intake URL. Leave `$6` blank to log the escalation locally only.
+`$4 = dryrun` logs every step, the pop-up it would show and the webhook payload, without changing anything and without root.
 
 ---
 
-## Jamf parameters
+## Settings
 
-| Parameter | Purpose |
+### Required apps
+
+`RequiredApps` is an array, one dictionary per app. With no `RequiredApps` in the profile it falls back to a built-in CrowdStrike Falcon entry, and keeps the rest of your profile.
+
+| Key | Purpose |
 |---|---|
-| `$4` | **Required for reinstall.** Custom trigger of the policy that installs the agent |
-| `$5` | Failed runs before escalating. Default `3` |
-| `$6` | Escalation webhook URL. Blank = log only |
-| `$7` | `dryrun` logs every repair step and the payload without running anything (and without root) |
+| `Name` | Shown to the user and in the escalation |
+| `Path` | Must exist, or the app is "not installed". Its `.app` also supplies the icon |
+| `ProcessName` | Optional. Must be running (`pgrep -x`) |
+| `Checks` | Optional. Array of `{Label, Command}`; a command that exits non-zero reports its label |
+| `VersionCommand` | Optional. Prints the version; otherwise it is read from the app's Info.plist |
+| `MinimumVersion` | Optional |
+| `RestartCommand` | Optional. Repair rung 1 |
+| `InstallTrigger` | Optional. Jamf custom trigger, repair rung 2 |
+| `PromptBeforeReinstall` | Optional. Ask the user before rung 2 |
+| `Icon` | Optional. Used when the app isn't installed (the installed app's own icon always wins). A Self Service icon URL works well |
+| `ComplianceDays` | Optional. Overrides the global deadline for this app |
+| `ID` | Optional. State key, if two apps would otherwise share one |
+
+### Persona and support contacts
+
+| Key | Default | Purpose |
+|---|---|---|
+| `PersonaName` | `Agent Self-Heal` | Pop-up title |
+| `PersonaIcon` | the agent logo | URL, file path or `SF=symbol,colour=#hex` |
+| `TeamName` | `IT` | "The Contoso Service Desk has the details" |
+| `SupportURL` | | Ticket portal (ServiceNow, Jira Service Management...). Link plus an "Open a ticket" button |
+| `SupportChatURL` | | Slack or Teams channel link |
+| `SupportPhone` / `SupportEmail` | | Shown when set |
+| `OverdueNote` | "Access to company apps may be blocked until it's fixed." | Second line of the overdue pop-up |
+| `Notify` | `true` | `false` = repair silently |
+
+### Timing, deadlines and escalation
+
+| Key | Default | Purpose |
+|---|---|---|
+| `NoticeTimeoutSeconds` | `60` | "Fixed" pop-ups close themselves after this; `0` = stay until clicked |
+| `EscalationNeedsClick` | `true` | "Couldn't fix" pop-ups stay until clicked |
+| `DeferralLimit` | `3` | Reinstall deferrals per app |
+| `PromptTimeoutSeconds` | `300` | Prompt countdown; running out counts as a deferral |
+| `ComplianceDays` | `14` | Days broken before an app is overdue; `0` = no deadline |
+| `OverdueReminderHours` | `24` | Least time between overdue pop-ups |
+| `WarningSound` / `OverdueSound` | Funk / Sosumi | Any sound file; empty = silent |
+| `MaxFailures` | `3` | Failed runs before escalating |
+| `WebhookURL` | | Blank = log only. HTTPS only |
+| `WebhookFormat` | `json` | `json` (raw fields plus a `text` line, also fine for Slack), `slack`, or `teams` (an Adaptive Card for a Teams Workflows webhook) |
+| `CheckTimeoutSeconds` | `30` | Per check, version and restart command |
+| `InstallTimeoutSeconds` | `1800` | Per reinstall policy |
+
+### Escalation payload (`json`)
+
+```json
+{"text":"Agent Self-Heal: Zscaler is still broken on MBP-0142 (C02XXXXXXXX) after 3 repair runs, day 4. Problems: not connected",
+ "persona":"Agent Self-Heal","app":"Zscaler","serial":"C02XXXXXXXX","computer":"MBP-0142",
+ "failedRuns":3,"day":4,"overdue":false,"problems":"not connected"}
+```
+
+---
 
 ## Notes
 
-- **Falcon's restart rung is `falconctl load` only.** Uninstall protection blocks `unload` without a maintenance token, and `load` is harmless on a running sensor. Most other agents want `launchctl kickstart -k system/<label>` instead.
+- **Falcon's restart rung is `falconctl load` only.** Uninstall protection blocks `unload` without a maintenance token, and `load` is harmless on a running sensor. Most other agents want `launchctl kickstart -k system/<label>`.
 - **Check the `falconctl stats` strings against your sensor version** before trusting the result. CrowdStrike has changed that output between releases.
-- The EA and this script carry the same profile block. Change one, change both.
-- Rebuilt from scratch for this repo and tested against a simulated agent (healthy, stopped, outdated, never-fixes), including the one-time escalation. Pilot it on a test group first.
-- Log: `/var/log/AgentSelfHeal.log`. Exit `0` = healthy or repaired, `1` = still broken.
+- **Commands in the profile run as root.** Treat the profile like a script: scope who can edit it in Jamf. Without MDM, a `/Library/Preferences` copy is only read if it is owned by root and not writable by anyone else.
+- The EA and this script share one block of code. CI fails if the two drift apart.
+- State lives in `/Library/Management/AgentSelfHeal/state.plist`; a Mac that was never broken gets no state file. Log: `/var/log/AgentSelfHeal.log` (root only). Exit `0` = everything healthy or repaired, `1` = something is still broken.
+- Requires [swiftDialog](https://github.com/swiftDialog/swiftDialog) for the pop-ups; without it, repairs and escalation still run.
+- **How it was tested:** on a personal Mac with no CrowdStrike or Defender, so the screenshots use Zoom, Teams, Chrome and Outlook as stand-in required apps (real installed apps, real icons) with simulated health checks and install policies. Covered: healthy, restart fixes, reinstall fixes, deferral and timeout, escalate once, overdue and the daily reminder throttle, hung checks, non-Latin app names, and valid JSON for all three webhook formats. An independent code review's findings were fixed before release. Pilot it on a test group first.

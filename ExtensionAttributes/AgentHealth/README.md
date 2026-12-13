@@ -1,18 +1,30 @@
 # Agent Health
 
-**Reports whether a security agent is actually working on this Mac, not just whether it was once installed.**
+**Reports whether every required app (EDR, VPN, DLP...) is actually working on this Mac, not just whether it was once installed.**
 
-Checks four things in order: installed, running, licensed, and at or above a minimum version. Returns `Healthy (7.18.19106.0)` or `Unhealthy:` followed by every check that failed, for example `Unhealthy: not licensed; outdated (6.51.1 < 7.0)`.
+For each app in the [Agent Self-Heal](../../Scripts/AgentSelfHeal) profile it checks: installed, running, every configured check, minimum version. Results:
 
-It is the measuring half of [AgentSelfHeal](../../Scripts/AgentSelfHeal): a smart group of `AgentHealth` **like** `Unhealthy` is the repair queue.
+| Result | Meaning |
+|---|---|
+| `Healthy (4 apps)` | Everything passes |
+| `Unhealthy: Zscaler (not connected, day 3 of 14)` | Broken, inside the compliance deadline |
+| `Unhealthy OVERDUE: Zscaler (not connected, day 16 of 14)` | Broken past the deadline |
+
+<img src="../../Scripts/AgentSelfHeal/images/agent-health-ea.png" width="760">
+
+It is the measuring half of Agent Self-Heal:
+
+- `AgentHealth` **like** `Unhealthy` is the repair queue (scope the self-heal policy to it)
+- `AgentHealth` **like** `OVERDUE` is the out-of-compliance list (reporting, Conditional Access, a nudge from a human)
 
 ---
 
 ## Notes
 
-Use **like `Unhealthy`** for the smart group, not "not like `Healthy`". Jamf's *like* is a case-insensitive substring match, and "Unhealthy" contains "healthy".
-
-Ships set up for CrowdStrike Falcon (`falconctl stats agent_info`). The checks are four short functions in the AGENT PROFILE block; swap them to measure another agent, and keep the copy in AgentSelfHeal in step. Raise `MIN_VERSION` to match your N-1 sensor policy.
+- Use **like `Unhealthy`**, not "not like `Healthy`". Jamf's *like* is a case-insensitive substring match, and "Unhealthy" contains "healthy".
+- Reads the same configuration profile as Agent Self-Heal, and the day count from its state file. With no profile it measures the built-in CrowdStrike Falcon default.
+- Every check runs with a hard timeout (`CheckTimeoutSeconds`, default 30), so a hung agent can't stall recon.
+- The config and check code is one block shared with AgentSelfHeal.sh; CI fails if the two drift apart.
 
 ## Data type
 

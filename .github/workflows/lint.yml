@@ -27,5 +27,10 @@ jobs:
             echo "zsh -n $f"; zsh -n "$f"
           done
 
+      - name: AgentHealth EA matches AgentSelfHeal (shared block)
+        run: |
+          block() { sed -n '/^# >>> shared with/,/^# <<< shared with/p' "$1"; }
+          diff <(block Scripts/AgentSelfHeal/AgentSelfHeal.sh) <(block ExtensionAttributes/AgentHealth/AgentHealth.sh)
+
       - name: Validate configuration profiles
-        run: git ls-files '*.mobileconfig' | xargs xmllint --noout
+        run: git ls-files '*.mobileconfig' '*.plist' | xargs xmllint --noout
