@@ -49,3 +49,6 @@ jobs:
 
       - name: A.S.H. tests (offline mode, queue, icon cache, Self Service scan, report)
         run: zsh Scripts/AgentSelfHeal/tests/run-tests.sh
+
+      - name: ash-update-jamf tests (fake GitHub and Jamf Pro)
+        run: python3 -m unittest discover -s Scripts/AgentSelfHeal/tests -v

@@ -6,6 +6,10 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 ## [Unreleased]
 
+### Added
+
+- **`ash-update-jamf`** (`tools/ash-update-jamf.py`): updates the A.S.H. script in Jamf Pro to the latest release, from an admin's Mac. It downloads the release's script, checks it against the SHA-256 GitHub records for that file and the version inside it, shows what changes, and with `--apply` saves a backup and replaces the script in Jamf (a version in the script's name is updated too). Dry run by default; no downgrades without `--allow-downgrade`. Macs never pull code themselves. Python 3, no packages, with tests against a fake GitHub and Jamf Pro.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added

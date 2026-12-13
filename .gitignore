@@ -3,3 +3,10 @@
 
 # Finder bookmark files - GitHub cannot render them; the links live in HelpfulNotes/bookmarks.md
 *.webloc
+
+# ash-update-jamf: Jamf credentials and script backups never go in git
+.env
+ash-backup-*.sh
+
+# Python
+__pycache__/

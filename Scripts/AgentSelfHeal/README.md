@@ -310,6 +310,26 @@ Each line is one run or one user report, so an app that stays broken for several
 
 ---
 
+## Keeping A.S.H. up to date
+
+Jamf is how a new version reaches the Macs: the script lives in Jamf Pro and every policy runs that copy. `tools/ash-update-jamf.py` updates it from an admin's Mac in one step:
+
+```bash
+python3 tools/ash-update-jamf.py            # dry run: the newest release vs the copy in Jamf
+python3 tools/ash-update-jamf.py --diff     # ...with every changed line
+python3 tools/ash-update-jamf.py --apply    # back up the copy in Jamf, then replace it
+```
+
+| | |
+|---|---|
+| **Checked before it's used** | The release's script must match the SHA-256 GitHub records for that file, start with `#!/bin/zsh` and say the same version as its tag |
+| **Dry run by default** | Nothing in Jamf changes without `--apply` |
+| **Backup first** | The current script is saved as `ash-backup-<version>-<time>.sh` (owner-only) before it's replaced |
+| **No accidental downgrade** | An older release than the one in Jamf needs `--allow-downgrade` |
+| **Version in the name** | A script named `AgentSelfHeal 1.5.0` becomes `AgentSelfHeal 1.6.0` |
+
+It needs an API Role and Client with **Read Scripts** and **Update Scripts**, in `JAMF_URL`, `JAMF_CLIENT_ID` and `JAMF_CLIENT_SECRET` (the environment or a `.env` file). `--download-only DIR` fetches and checks the script without touching Jamf. The Macs never download code themselves: a root script that pulls from GitHub on every Mac would run whatever lands in the repo, unreviewed.
+
 ## Notes
 
 - **Reading app privacy settings needs Full Disk Access** for the Jamf binary (a PPPC profile). Without it the privacy check says so and resets camera and mic access anyway.

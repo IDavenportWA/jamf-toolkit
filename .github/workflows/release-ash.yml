@@ -18,7 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: A.S.H. tests must pass before anything is published
-        run: zsh Scripts/AgentSelfHeal/tests/run-tests.sh
+        run: |
+          zsh Scripts/AgentSelfHeal/tests/run-tests.sh
+          python3 -m unittest discover -s Scripts/AgentSelfHeal/tests -v
 
   release:
     needs: test
@@ -58,4 +60,5 @@ jobs:
             ExtensionAttributes/ASHstats/ASHstatsLastRun.sh \
             ExtensionAttributes/ASHstats/ASHstatsRepairs.sh \
             ExtensionAttributes/ASHstats/ASHstatsDeferrals.sh \
-            Scripts/AgentSelfHeal/tools/ash-report.py
+            Scripts/AgentSelfHeal/tools/ash-report.py \
+            Scripts/AgentSelfHeal/tools/ash-update-jamf.py
