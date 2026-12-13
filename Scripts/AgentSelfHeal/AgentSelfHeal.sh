@@ -502,10 +502,15 @@ report() {
 # never touches them. Kept for this month and the two before it.
 MONTH="$(/bin/date -r "$NOW" +%Y-%m)"
 
-# stat_bump <Repairs|Deferred> <app name>
+# stat_bump <Repairs|Deferred> <app name> <app id>
 stat_bump() {
   [[ -n "$DRY_RUN" ]] && return
-  local key="_${1}.${MONTH}.${2}"
+  # Plain characters only: plutil's JSON escapes / and " (which would break
+  # the EAs' parsing), so fall back to the id if nothing is left
+  local app="${2//[^A-Za-z0-9 ._()+-]/}"
+  app="${(j: :)${=app}}"   # squeeze and trim spaces
+  [[ -n "$app" ]] || app="$3"
+  local key="_${1}.${MONTH}.${app}"
   local n="$(state_get "$key" 0)"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
   state_set "$key" -int $(( n + 1 ))
@@ -514,7 +519,8 @@ stat_bump() {
 prune_stats() {
   [[ -n "$DRY_RUN" || ! -f "$STATE_PLIST" ]] && return
   local cutoff key
-  cutoff="$(/bin/date -v-2m -r "$NOW" +%Y-%m)"
+  # From the 1st, so the 31st minus two months can't skip a month
+  cutoff="$(/bin/date -j -v-2m -f %Y-%m-%d "${MONTH}-01" +%Y-%m)"
   /usr/bin/plutil -convert json -o - "$STATE_PLIST" 2>/dev/null \
     | /usr/bin/grep -oE '"_(Repairs|Deferred)\.[0-9]{4}-[0-9]{2}\.[^"]*"' \
     | while IFS= read -r key; do
@@ -523,8 +529,8 @@ prune_stats() {
       done
 }
 
-# all_clear <id> - forget a now-healthy app. Writes nothing (and creates no
-# state file) when there was nothing to forget.
+# all_clear <id> - forget a now-healthy app. Writes nothing when there was
+# nothing to forget (the run itself only records _LastRun).
 all_clear() {
   local k
   [[ -f "$STATE_PLIST" ]] || return 0
@@ -586,7 +592,7 @@ heal_app() {
     if (( rc == 1 )); then
       state_set "${id}.Deferrals" -int $(( DEFERRAL_LIMIT - left + 1 ))
       log "$name reinstall deferred by the user ($(( left - 1 )) left)"
-      stat_bump Deferred "$name"
+      stat_bump Deferred "$name" "$id"
       result=1
       return
     elif (( rc == 2 )); then
@@ -606,7 +612,7 @@ heal_app() {
   if [[ -z "$problems" && -z "$DRY_RUN" ]]; then
     log "$name repaired ($found)"
     all_clear "$id"
-    stat_bump Repairs "$name"
+    stat_bump Repairs "$name" "$id"
     report "$i" "$name" success "Fixed"
     return
   fi
