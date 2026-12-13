@@ -197,6 +197,8 @@ app_problems() {
   for (( c = 0; c < n; c++ )); do
     cmd="$(app "$i" "Checks.$c.Command")"
     [[ -z "$cmd" ]] && continue
+    # Offline (AgentSelfHeal only): a check that needs the network can't pass
+    [[ -n "$NO_INTERNET" && "$(app "$i" "Checks.$c.NeedsNetwork")" == (true|1) ]] && continue
     label="$(app "$i" "Checks.$c.Label" "check $((c + 1)) failed")"
     label="${label//[[:cntrl:]]/ }"
     run_cmd "$CHECK_TIMEOUT" "$cmd" >/dev/null 2>&1 || problems+=("$label")

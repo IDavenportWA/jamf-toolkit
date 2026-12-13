@@ -150,6 +150,22 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 
 `$4 = dryrun` logs every step, the pop-up it would show and the webhook payload, without changing anything and without root.
 
+## When the Mac is offline
+
+A Mac on a plane or behind a hotel sign-in page can't pass a connection check or reach Jamf, and that isn't something to escalate. Every run starts by checking `InternetCheckURL` and `jamf checkJSSConnection`. If either fails, A.S.H. fixes what it can on the Mac and leaves the rest for the next run that's online:
+
+| | Online | Offline |
+|---|---|---|
+| Checks marked `NeedsNetwork` | Run | Skipped. An app that passes only because of that isn't called healthy: its state is kept until an online run checks it |
+| Restarts, Magic reboot, the Self Service fixes | Run | Run |
+| Reinstalls, updates through Jamf, recon | Run | Wait for Jamf |
+| Failed run counted, compliance clock started | Yes | No. With only Jamf down, the clock runs and a run counts unless the app's reinstall had to wait |
+| Escalations and issue-log posts | Sent | Queued (every escalation, the last 50 issue lines), sent by the next online run |
+| Ticket and chat links | Shown | Phone and email only. **Get help** saves the request |
+| `PersonaIcon` URL | Saved on the Mac, refreshed weekly | The saved copy |
+
+The two are tested separately. With the internet up but Jamf unreachable, escalations still go out straight away and only the Jamf steps wait; with Jamf reachable through a network that blocks `InternetCheckURL`, reinstalls and recon still run. The Self Service scan checks Wi-Fi first, so once that's fixed the rest of the list gets the full repair. An app that was already past `MaxFailures` or overdue still escalates offline, through the queue. `OfflineMode` = `false` turns all of this off.
+
 ---
 
 ## Settings
@@ -163,7 +179,7 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 | `Name` | Shown to the user and in the escalation |
 | `Path` | Must exist, or the app is "not installed". Its `.app` also supplies the icon |
 | `ProcessName` | Optional. Must be running, as root or from inside `Path` (a renamed copy a user starts doesn't count) |
-| `Checks` | Optional. Array of `{Label, Command}`; a command that exits non-zero reports its label |
+| `Checks` | Optional. Array of `{Label, Command}`; a command that exits non-zero reports its label. Add `NeedsNetwork` = `true` to a check that can't pass offline (a tunnel or sign-in check): it's [skipped while offline](#when-the-mac-is-offline) |
 | `VersionCommand` | Optional. Prints the version; otherwise it is read from the app's Info.plist |
 | `MinimumVersion` | Optional |
 | `RestartCommand` | Optional. Repair rung 1 |
@@ -202,6 +218,7 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 | `WebhookFormat` | `json` | `json` (raw fields plus a `text` line, also fine for Slack), `slack`, or `teams` (an Adaptive Card for a Teams Workflows webhook) |
 | `CheckTimeoutSeconds` | `30` | Per check, version and restart command |
 | `InstallTimeoutSeconds` | `1800` | Per reinstall policy |
+| `OfflineMode` | `true` | [Offline handling](#when-the-mac-is-offline). `false` = treat an offline run like any other |
 
 ### Users reporting an app
 
@@ -219,7 +236,7 @@ Off by default. See [Users can report an app too](#users-can-report-an-app-too-o
 | `SelfServiceApps` | Zoom, Teams, Slack, Chrome | Array, one dictionary per app: `Name`, `Path`, `BundleID`, `ProcessName`, `InstallTrigger`, `CachePaths` (relative to the user's home, inside `~/Library` only), `CustomFixes` |
 | `CustomFixes` | | Per app, an array of `Label`, `Command`, `RunAsUser`, `QuitFirst`, `DoneMessage`. They join that app's fix ladders, before Update |
 | `SelfServiceScan` | `true` | Scan the whole Mac first and list only what needs attention |
-| `InternetCheckURL` | `https://captive.apple.com/hotspot-detect.html` | The scan's internet check |
+| `InternetCheckURL` | `https://captive.apple.com/hotspot-detect.html` | The internet check, for the scan and [offline mode](#when-the-mac-is-offline) |
 | `MinFreeGB` | `15` | Less free space than this is flagged |
 | `RestartAfterDays` | `7` | Longer without a restart is flagged, and Magic reboot is offered |
 | `Keywords` | | Dictionary, word or phrase to topic, added to the built-in catalog for the type box |
@@ -235,15 +252,15 @@ Every repair, scan fix and Self Service ladder writes one line to `/Library/Mana
 | `IssueWebhookURL` | | HTTPS endpoint that gets each line as it's written (Splunk HEC, an Azure Function, a Google Sheet script...) |
 
 ```json
-{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.4.0","source":"selfservice","app":"Microsoft Teams",
+{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.5.0","source":"selfservice","app":"Microsoft Teams",
  "bundleId":"com.microsoft.teams2","appVersion":"26334.2006.5488.1498","symptom":"Teams won't open",
- "typed":"Teams won't open","topic":"WontOpen",
+ "typed":"Teams won't open","topic":"WontOpen","offline":false,
  "steps":[{"step":"Relaunch","result":"no_change"},{"step":"ClearCache","result":"no_change"},{"step":"Update","result":"no_change"}],
  "outcome":"still_broken","resolvedBy":"","userConfirmed":false,"secs":6,
  "os":"27.2.1","model":"MacBookPro18,4","arch":"arm64","device":"b9039df0a3c45a1f"}
 ```
 
-Privacy: no user name, serial or computer name. `device` is a one-way hash of the serial, so repeat problems on one Mac can be grouped without saying which Mac. Typed text is kept (it's what the catalog learns from), but email addresses and long numbers are masked first. `source` is `auto` (automatic repair), `selfservice` or `selfservice-scan`; `outcome` is `fixed`, `still_broken`, `escalated`, `deferred`, `needs_user`, `restarted` or `cancelled`.
+Privacy: no user name, serial or computer name. `device` is a one-way hash of the serial, so repeat problems on one Mac can be grouped without saying which Mac. Typed text is kept (it's what the catalog learns from), but email addresses and long numbers are masked first. `source` is `auto` (automatic repair), `selfservice` or `selfservice-scan`; `outcome` is `fixed`, `still_broken`, `escalated`, `deferred`, `offline` (still broken, but the run was offline so it didn't count), `needs_user`, `restarted` or `cancelled`. `offline` is `true` when the run couldn't reach the internet or Jamf.
 
 ### Escalation payload (`json`)
 
@@ -262,6 +279,7 @@ Privacy: no user name, serial or computer name. `device` is a one-way hash of th
 - **Check the `falconctl stats` strings against your sensor version** before trusting the result. CrowdStrike has changed that output between releases.
 - **Commands in the profile run as root.** Treat the profile like a script: scope who can edit it in Jamf. Without MDM, a `/Library/Preferences` copy is only read if it is owned by root and not writable by anyone else.
 - The EA and this script share one block of code. CI fails if the two drift apart.
+- Messages waiting for the Mac to come back online are in `/Library/Management/AgentSelfHeal/queue.tsv` (root only).
 - State lives in `/Library/Management/AgentSelfHeal/state.plist`; a healthy Mac only stores its last-run time there. Monthly repair and deferral counts feed the [ASHstats](../../ExtensionAttributes/ASHstats) EAs. Log: `/var/log/AgentSelfHeal.log` (root only). Exit `0` = everything healthy or repaired, `1` = something is still broken.
 - Requires [swiftDialog](https://github.com/swiftDialog/swiftDialog) for the pop-ups; without it, repairs and escalation still run.
-- **How it was tested:** on a personal Mac with no CrowdStrike or Defender, so the screenshots use Zoom, Teams, Chrome and Outlook as stand-in required apps (real installed apps, real icons) with simulated health checks and install policies. Covered: healthy, restart fixes, reinstall fixes, deferral and timeout, escalate once, overdue and the daily reminder throttle, hung checks, non-Latin app names, and valid JSON for all three webhook formats. An independent code review's findings were fixed before release. Pilot it on a test group first.
+- **How it was tested:** on a personal Mac with no CrowdStrike or Defender, so the screenshots use Zoom, Teams, Chrome and Outlook as stand-in required apps (real installed apps, real icons) with simulated health checks and install policies. Covered: healthy, restart fixes, reinstall fixes, deferral and timeout, escalate once, overdue and the daily reminder throttle, hung checks, non-Latin app names, and valid JSON for all three webhook formats. Offline mode was tested with an unreachable `InternetCheckURL` and a stand-in `jamf` that fails `checkJSSConnection`: nothing counted or reinstalled while offline, the queue sent on the next online run, and normal runs unchanged. An independent code review's findings were fixed before release. Pilot it on a test group first.

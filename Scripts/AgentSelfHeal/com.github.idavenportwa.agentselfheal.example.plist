@@ -50,7 +50,8 @@
        Name            shown to the user and in the webhook
        Path            must exist, or the app is "not installed"
        ProcessName     optional, must be running as root or from inside Path
-       Checks          optional, each Command must exit 0 or its Label is reported
+       Checks          optional, each Command must exit 0 or its Label is reported;
+                       NeedsNetwork true = skip it while the Mac is offline
        VersionCommand  optional, prints the version (else read from Path's Info.plist)
        MinimumVersion  optional
        RestartCommand  optional, repair rung 1
@@ -102,6 +103,15 @@
       <key>Name</key><string>Zscaler</string>
       <key>Path</key><string>/Applications/Zscaler/Zscaler.app</string>
       <key>ProcessName</key><string>Zscaler</string>
+      <key>Checks</key>
+      <array>
+        <dict>
+          <key>Label</key><string>not connected</string>
+          <key>Command</key><string>/usr/bin/curl -fsS --max-time 10 -o /dev/null https://intranet.contoso.com</string>
+          <!-- can't pass without the internet: skipped while offline -->
+          <key>NeedsNetwork</key><true/>
+        </dict>
+      </array>
       <key>RestartCommand</key><string>/usr/bin/open -a /Applications/Zscaler/Zscaler.app</string>
       <key>InstallTrigger</key><string>install-zscaler</string>
       <key>PromptBeforeReinstall</key><true/>
@@ -120,6 +130,9 @@
   <!-- Scan the whole Mac first, list only what needs attention -->
   <key>SelfServiceScan</key><true/>
   <key>InternetCheckURL</key><string>https://captive.apple.com/hotspot-detect.html</string>
+  <!-- No internet or no Jamf: fix what can be fixed locally, skip NeedsNetwork
+       checks and reinstalls, don't count the run, queue escalations -->
+  <key>OfflineMode</key><true/>
   <key>MinFreeGB</key><integer>15</integer>
   <key>RestartAfterDays</key><integer>7</integer>
   <!-- Extra words for the "type it" box: word or phrase -> topic

@@ -6,6 +6,27 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-13
+
+### Added
+
+- **Offline mode.** Every run first checks the internet (`InternetCheckURL`) and Jamf Pro (`jamf checkJSSConnection`). If either is down, A.S.H. still runs the fixes that work on the Mac (restarts, the Self Service fixes, Magic reboot) and leaves the rest for the next run that's online. Turn it off with `OfflineMode`.
+- `NeedsNetwork` on a check: skipped while offline, so a tunnel or sign-in check can't fail just because there's no connection.
+- Escalations and issue-log posts made offline wait in `queue.tsv` (every escalation, the last 50 issue lines) and go out on the next online run.
+- An app that passes offline only because its `NeedsNetwork` checks were skipped keeps its state until an online run checks it.
+- The issue log gains `"offline"` and an `offline` outcome.
+
+### Fixed
+
+- **False escalations offline.** A run with no internet or no Jamf counted as a failed repair and could start the compliance clock, so a laptop on a long flight could be escalated or marked overdue. Runs without internet no longer count; with only Jamf down, a run counts unless the app's reinstall had to wait.
+- Offline, reinstalls, Jamf updates and recon no longer run just to fail (or wait out `InstallTimeoutSeconds`).
+- Offline, pop-ups and Self Service show the support phone and email instead of ticket and chat links, and **Get help** saves the request instead of opening a ticket page that can't load.
+- The persona icon is kept on the Mac when `PersonaIcon` is a URL, so it shows offline too.
+
+### Changed
+
+- The Self Service scan checks Wi-Fi and internet first. Once the connection is fixed, the rest of the list gets the full repair.
+
 ## [1.4.0] - 2026-12-13
 
 ### Added
@@ -88,7 +109,8 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 - Required apps, repair rules, deferrals and the persona, all from one configuration profile. Ships with a CrowdStrike Falcon default.
 
-[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.4.0...HEAD
+[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.5.0...HEAD
+[1.5.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.4.0...ash-v1.5.0
 [1.4.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.3.1...ash-v1.4.0
 [1.3.1]: https://github.com/IDavenportWA/jamf-toolkit/releases/tag/ash-v1.3.1
 [1.3.0]: https://github.com/IDavenportWA/jamf-toolkit/blob/abe1a89/Scripts/AgentSelfHeal/AgentSelfHeal.sh

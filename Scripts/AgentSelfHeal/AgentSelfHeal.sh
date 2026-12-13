@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.4.0
+#                   Version : 1.5.0
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -27,6 +27,10 @@
 #          was tried, what fixed it); the step that fixed an app most often
 #          is tried first. "Something else: type it" maps everyday words
 #          (about 1,100, misspellings included) to a fix.
+#   1.5.0: Offline mode. With no internet or no Jamf Pro, A.S.H. still fixes
+#          what it can on the Mac, but skips checks marked NeedsNetwork and
+#          reinstalls, doesn't count a failed run or start the compliance
+#          clock, and queues escalations for the next run that's online.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -72,7 +76,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 autoload -Uz is-at-least
 
 SCRIPT_NAME="AgentSelfHeal"
-ASH_VERSION="1.4.0"
+ASH_VERSION="1.5.0"
 DOMAIN="com.github.idavenportwa.agentselfheal"
 LOG_FILE="/var/log/${SCRIPT_NAME}.log"
 STATE_DIR="/Library/Management/${SCRIPT_NAME}"
@@ -273,6 +277,8 @@ app_problems() {
   for (( c = 0; c < n; c++ )); do
     cmd="$(app "$i" "Checks.$c.Command")"
     [[ -z "$cmd" ]] && continue
+    # Offline (AgentSelfHeal only): a check that needs the network can't pass
+    [[ -n "$NO_INTERNET" && "$(app "$i" "Checks.$c.NeedsNetwork")" == (true|1) ]] && continue
     label="$(app "$i" "Checks.$c.Label" "check $((c + 1)) failed")"
     label="${label//[[:cntrl:]]/ }"
     run_cmd "$CHECK_TIMEOUT" "$cmd" >/dev/null 2>&1 || problems+=("$label")
@@ -324,6 +330,10 @@ ISSUE_WEBHOOK="$(pref IssueWebhookURL)"
 ISSUE_FILE="${STATE_DIR}/issues.jsonl"
 ISSUE_MAX_LINES=2000
 KEYWORD_FILE="$(pref KeywordCatalogPath)"
+OFFLINE_MODE="$(pref OfflineMode true)"
+QUEUE_FILE="${STATE_DIR}/queue.tsv"
+QUEUE_MAX=50
+ICON_CACHE="${STATE_DIR}/persona-icon"
 is_on "$APP_REPORTS_EVERYWHERE" && APP_REPORTS_SELF_SERVICE="on"
 REMINDER_HOURS="$(pref OverdueReminderHours 24)"
 WARNING_SOUND="$(pref WarningSound /System/Library/Sounds/Funk.aiff)"
@@ -351,7 +361,122 @@ app_icon() {
   while [[ -n "$p" && "$p" != "/" && "$p" != *.app ]]; do p="${p:h}"; done
   [[ "$p" == *.app && -d "$p" ]] && { print -r -- "$p"; return; }
   icon="$(app "$1" Icon)"
+  [[ -n "$NO_INTERNET" && "$icon" == http* ]] && icon=""
   print -r -- "${icon:-SF=questionmark.app.dashed}"
+}
+
+################################################################################
+# Offline mode
+#
+# No internet, or no Jamf Pro: fix what can be fixed on the Mac, and don't
+# blame the Mac for the rest. Checks marked NeedsNetwork are skipped,
+# reinstalls and recon wait, a failed run isn't counted and the compliance
+# clock doesn't start. Escalations and issue-log posts wait in a queue that
+# the next online run sends. Turn it off with OfflineMode.
+################################################################################
+
+NO_INTERNET="" NO_JAMF="" OFFLINE=""
+
+# internet_ok - InternetCheckURL answers (no URL set: assume yes)
+internet_ok() {
+  [[ -n "$INTERNET_URL" ]] || return 0
+  /usr/bin/curl -fsS --proto '=https' --max-time 8 -o /dev/null --url "$INTERNET_URL" 2>/dev/null
+}
+
+# net_check - sets NO_INTERNET and NO_JAMF, each tested on its own, and
+# OFFLINE to the reason (or ""). The jamf binary needs root, so a dry run
+# without root assumes Jamf is reachable.
+net_check() {
+  NO_INTERNET="" NO_JAMF="" OFFLINE=""
+  is_off "$OFFLINE_MODE" && return 0
+  internet_ok || NO_INTERNET=1
+  if [[ -x "$JAMF_BINARY" && $EUID -eq 0 ]] \
+     && ! run_cmd 20 "${(q)JAMF_BINARY} checkJSSConnection -retry 0" >/dev/null 2>&1; then
+    NO_JAMF=1
+  fi
+  if [[ -n "$NO_INTERNET" && -n "$NO_JAMF" ]]; then OFFLINE="no internet"
+  elif [[ -n "$NO_INTERNET" ]]; then OFFLINE="no internet (Jamf Pro reachable)"
+  elif [[ -n "$NO_JAMF" ]]; then OFFLINE="Jamf Pro can't be reached"; fi
+  [[ -n "$OFFLINE" ]] && log "Offline mode: ${OFFLINE}"
+  return 0
+}
+
+# app_needs_net <index> - the app has a check that is skipped offline
+app_needs_net() {
+  local n c
+  n="$(app "$1" Checks 0)"; [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  for (( c = 0; c < n; c++ )); do
+    [[ "$(app "$1" "Checks.$c.NeedsNetwork")" == (true|1) ]] && return 0
+  done
+  return 1
+}
+
+post_json() {
+  /usr/bin/curl -fsS --proto '=https' --max-time 20 -H "Content-Type: application/json" \
+    -d "$2" --url "$1" </dev/null >/dev/null 2>&1
+}
+
+# queue_add <escalation|issue> <json> - send it on the next online run
+queue_add() {
+  [[ -n "$DRY_RUN" ]] && { log "dryrun: would queue the $1 for when this Mac is online"; return 0; }
+  /bin/mkdir -p "$STATE_DIR"
+  print -r -- "${1}"$'\t'"${2}" >> "$QUEUE_FILE"
+  /bin/chmod 600 "$QUEUE_FILE"
+  # Escalations are kept (their state says they were sent); only the newest
+  # QUEUE_MAX issue-log lines are
+  if (( $(/usr/bin/grep -c '^issue' "$QUEUE_FILE") > QUEUE_MAX )); then
+    /usr/bin/awk -F'\t' -v max="$QUEUE_MAX" 'NR == FNR { if ($1 == "issue") n++; next }
+      $1 != "issue" || ++seen > n - max' "$QUEUE_FILE" "$QUEUE_FILE" > "${QUEUE_FILE}.new" \
+      && /bin/mv "${QUEUE_FILE}.new" "$QUEUE_FILE"
+  fi
+}
+
+# queue_send - online again: post what waited, keep what still fails, drop
+# what has no webhook any more. After one failure the rest just waits, so a
+# hung webhook can't hold up the run.
+queue_send() {
+  [[ -z "$NO_INTERNET" && -z "$DRY_RUN" && -s "$QUEUE_FILE" ]] || return 0
+  local kind json url keep=() sent=0 down=""
+  while IFS=$'\t' read -r kind json; do
+    case "$kind" in
+      escalation) url="$WEBHOOK_URL" ;;
+      issue)      url="$ISSUE_WEBHOOK" ;;
+      *)          continue ;;
+    esac
+    [[ "$url" == https://* ]] || continue
+    if [[ -z "$down" ]] && post_json "$url" "$json"; then (( sent++ ))
+    else down=1; keep+=("${kind}"$'\t'"${json}"); fi
+  done < "$QUEUE_FILE"
+  if (( ${#keep} )); then
+    print -rl -- "${keep[@]}" > "${QUEUE_FILE}.new" && /bin/mv "${QUEUE_FILE}.new" "$QUEUE_FILE"
+  else
+    /bin/rm -f "$QUEUE_FILE"
+  fi
+  (( sent )) && log "Sent ${sent} message(s) queued while this Mac was offline"
+  return 0
+}
+
+# persona_icon - keep a PersonaIcon URL on the Mac, so the icon shows
+# offline too. Downloaded again weekly or when the URL changes; offline with
+# no copy yet, a built-in symbol.
+persona_icon() {
+  [[ "$PERSONA_ICON" == https://* ]] || return 0
+  if [[ -z "$NO_INTERNET" && -z "$DRY_RUN" ]] \
+     && [[ ! -s "$ICON_CACHE" || "$(/bin/cat "${ICON_CACHE}.url" 2>/dev/null)" != "$PERSONA_ICON" \
+           || -n "$(/usr/bin/find "$ICON_CACHE" -mtime +7 2>/dev/null)" ]]; then
+    /bin/mkdir -p "$STATE_DIR" && /bin/chmod 755 "$STATE_DIR"
+    if /usr/bin/curl -fsS --proto '=https' --max-time 15 --max-filesize 5000000 \
+         -o "${ICON_CACHE}.new" --url "$PERSONA_ICON" 2>/dev/null \
+       && [[ "$(/usr/bin/file -b --mime-type "${ICON_CACHE}.new")" == image/* ]]; then
+      /bin/mv "${ICON_CACHE}.new" "$ICON_CACHE"; /bin/chmod 644 "$ICON_CACHE"
+      print -r -- "$PERSONA_ICON" > "${ICON_CACHE}.url"
+    else
+      /bin/rm -f "${ICON_CACHE}.new"
+    fi
+  fi
+  if [[ -s "$ICON_CACHE" ]]; then PERSONA_ICON="$ICON_CACHE"
+  elif [[ -n "$NO_INTERNET" ]]; then PERSONA_ICON="SF=wrench.and.screwdriver.fill,colour=#61D1CB"; fi
+  return 0
 }
 
 ################################################################################
@@ -413,8 +538,10 @@ support_url() {
 # support_line - how to reach the support team, for the message body
 support_line() {
   local parts=()
-  [[ -n "$SUPPORT_URL" ]] && parts+=("[Open a ticket]($(support_url "${report_problem_apps[1]}"))")
-  [[ -n "$SUPPORT_CHAT_URL" ]] && parts+=("[Chat with us](${SUPPORT_CHAT_URL})")
+  if [[ -z "$NO_INTERNET" ]]; then   # offline, only the phone and email work
+    [[ -n "$SUPPORT_URL" ]] && parts+=("[Open a ticket]($(support_url "${report_problem_apps[1]}"))")
+    [[ -n "$SUPPORT_CHAT_URL" ]] && parts+=("[Chat with us](${SUPPORT_CHAT_URL})")
+  fi
   [[ -n "$SUPPORT_PHONE" ]] && parts+=("${SUPPORT_PHONE}")
   [[ -n "$SUPPORT_EMAIL" ]] && parts+=("[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})")
   (( ${#parts} )) && print -r -- "<br><br>**Get help:** ${(j: | :)parts}"
@@ -449,6 +576,7 @@ notify_user() {
       ;;
     broken)
       msg="**I couldn't fix $(names "${report_broken[@]}") on this Mac.**<br><br>${team} has the details and will be in touch. You can keep working.$(support_line)"
+      [[ -n "$NO_INTERNET" ]] && msg="**I couldn't fix $(names "${report_broken[@]}") on this Mac.**<br><br>This Mac is offline. ${team} gets the details as soon as it's back online. You can keep working.$(support_line)"
       button="Got it"; snd="$WARNING_SOUND"
       if is_off "$STICKY_ESCALATION"; then
         (( NOTICE_TIMEOUT > 0 )) && args=(--timer "$NOTICE_TIMEOUT" --hidetimerbar)
@@ -463,10 +591,10 @@ notify_user() {
       args=(--overlayicon "SF=exclamationmark.triangle.fill,colour=#DC2626" --blurscreen --hidedefaultkeyboardaction)
       ;;
   esac
-  [[ -n "$SUPPORT_URL" && "$level" != "fixed" ]] && args+=(--infobuttontext "Open a ticket" --infobuttonaction "$(support_url "${report_problem_apps[1]}")")
+  [[ -n "$SUPPORT_URL" && "$level" != "fixed" && -z "$NO_INTERNET" ]] && args+=(--infobuttontext "Open a ticket" --infobuttonaction "$(support_url "${report_problem_apps[1]}")")
   [[ -n "$snd" && -f "$snd" ]] && args+=(--sound "$snd")
   local report=""
-  is_on "$APP_REPORTS_EVERYWHERE" && [[ "$SS_TRIGGER" =~ ^[A-Za-z0-9._-]+$ ]] && { report=1; args+=(--button2text "Report an app"); }
+  is_on "$APP_REPORTS_EVERYWHERE" && [[ -z "$NO_JAMF" && "$SS_TRIGGER" =~ ^[A-Za-z0-9._-]+$ ]] && { report=1; args+=(--button2text "Report an app"); }
 
   if [[ -n "$DRY_RUN" ]]; then
     log "dryrun: would show the $level pop-up: ${${msg//<br>/ }//\*\*/} / ${(j:, :)report_names}${report:+ [Report an app button]}"
@@ -558,13 +686,18 @@ escalate() {
         "$(json_escape "$problems")") ;;
   esac
 
+  if [[ -n "$NO_INTERNET" ]]; then
+    queue_add escalation "$payload"
+    log "Offline: escalation for $name queued for the next online run"
+    return 0
+  fi
+
   if [[ -n "$DRY_RUN" ]]; then
     log "dryrun: would POST $payload"
     return 0
   fi
 
-  if /usr/bin/curl -fsS --proto '=https' --max-time 20 -H "Content-Type: application/json" \
-      -d "$payload" --url "$WEBHOOK_URL" >/dev/null 2>&1; then
+  if post_json "$WEBHOOK_URL" "$payload"; then
     log "Escalated $name to the webhook"
     return 0
   fi
@@ -601,23 +734,23 @@ issue_facts() {
 # issue_start <source> <app> <bundle id> <symptom> [app version]
 issue_start() { ISSUE=("$1" "$2" "$3" "$4" "$5"); ISSUE_STEPS=(); ISSUE_T0=$SECONDS; }
 
-# issue_step <step> <fixed|no_change|failed|needs_user|deferred|no_answer|dryrun>
+# issue_step <step> <fixed|no_change|failed|needs_user|deferred|offline|no_answer|dryrun>
 issue_step() {
   (( ${#ISSUE} )) || return 0
   ISSUE_STEPS+=("$(printf '{"step":"%s","result":"%s"}' "$(json_escape "$1")" "$2")")
 }
 
 # issue_end <outcome> [resolved by] [user confirmed: true|false]
-#   outcome: fixed, still_broken, deferred, needs_user, escalated, cancelled
+#   outcome: fixed, still_broken, deferred, offline, needs_user, escalated, cancelled
 issue_end() {
   (( ${#ISSUE} )) || return 0
   if ! is_on "$ISSUE_LOG"; then ISSUE=(); return 0; fi
   issue_facts
   local line
-  line="$(printf '{"v":1,"ts":"%s","ash":"%s","source":"%s","app":"%s","bundleId":"%s","appVersion":"%s","symptom":"%s","typed":"%s","topic":"%s","steps":[%s],"outcome":"%s","resolvedBy":"%s","userConfirmed":%s,"secs":%d,"os":"%s","model":"%s","arch":"%s","device":"%s"}' \
+  line="$(printf '{"v":1,"ts":"%s","ash":"%s","source":"%s","app":"%s","bundleId":"%s","appVersion":"%s","symptom":"%s","typed":"%s","topic":"%s","offline":%s,"steps":[%s],"outcome":"%s","resolvedBy":"%s","userConfirmed":%s,"secs":%d,"os":"%s","model":"%s","arch":"%s","device":"%s"}' \
     "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$ASH_VERSION" "${ISSUE[1]}" "$(json_escape "${ISSUE[2]}")" \
     "$(json_escape "${ISSUE[3]}")" "$(json_escape "${ISSUE[5]}")" "$(json_escape "${ISSUE[4]}")" \
-    "$(json_escape "$ISSUE_TYPED")" "$ISSUE_TOPIC" \
+    "$(json_escape "$ISSUE_TYPED")" "$ISSUE_TOPIC" "$([[ -n "$OFFLINE" ]] && print true || print false)" \
     "${(j:,:)ISSUE_STEPS}" "$1" "$(json_escape "$2")" "${3:-false}" $(( SECONDS - ISSUE_T0 )) \
     "$OS_VER" "$HW_MODEL" "$HW_ARCH" "$DEVICE_ID")"
   ISSUE=() ISSUE_TYPED="" ISSUE_TOPIC=""
@@ -631,9 +764,10 @@ issue_end() {
   if (( $(/usr/bin/wc -l < "$ISSUE_FILE") > ISSUE_MAX_LINES )); then
     /usr/bin/tail -n "$ISSUE_MAX_LINES" "$ISSUE_FILE" > "${ISSUE_FILE}.new" && /bin/mv "${ISSUE_FILE}.new" "$ISSUE_FILE"
   fi
-  if [[ "$ISSUE_WEBHOOK" == https://* ]]; then
-    /usr/bin/curl -fsS --proto '=https' --max-time 15 -H "Content-Type: application/json" \
-      -d "$line" --url "$ISSUE_WEBHOOK" </dev/null >/dev/null 2>&1 &!
+  if [[ "$ISSUE_WEBHOOK" == https://* && -n "$NO_INTERNET" ]]; then
+    queue_add issue "$line"
+  elif [[ "$ISSUE_WEBHOOK" == https://* ]]; then
+    post_json "$ISSUE_WEBHOOK" "$line" &!
   fi
 }
 
@@ -722,11 +856,17 @@ all_clear() {
 
 heal_app() {
   local i="$1" name id problems found restart trigger ask left failures rc
-  local since day limit last held=""
+  local since day limit last held="" jamf_wait=""
   name="$(app "$i" Name "App $((i + 1))")"
   id="$(app_id "$i")"
 
   problems="$(app_problems "$i")"
+  if [[ -z "$problems" ]] && [[ -n "$NO_INTERNET" ]] && app_needs_net "$i"; then
+    # Its network checks were skipped: not proof it's healthy, so keep its state
+    log "$name passed the checks that work offline; the rest wait for the internet"
+    [[ -n "$SS_ALL_APPS" ]] && report "$i" "$name" pending "Checked offline"
+    return
+  fi
   if [[ -z "$problems" ]]; then
     log "$name healthy"
     all_clear "$id"
@@ -738,12 +878,13 @@ heal_app() {
   issue_start "$ISSUE_SOURCE" "$name" "" "$problems" "$(app_version "$i")"
   local fixed_by=""
 
-  # Start the compliance clock the first time it's seen broken
+  # Start the compliance clock the first time it's seen broken (online:
+  # offline, this run doesn't count)
   since="$(state_get "${id}.BrokenSince" 0)"
   [[ "$since" =~ ^[0-9]+$ ]] || since=0
   if (( since == 0 )); then
     since=$NOW
-    state_set "${id}.BrokenSince" -int "$NOW"
+    [[ -z "$NO_INTERNET" ]] && state_set "${id}.BrokenSince" -int "$NOW"
   fi
 
   # Rung 1: restart. Free, and fixes a stopped or wedged agent.
@@ -762,7 +903,11 @@ heal_app() {
 
   # Rung 2: reinstall through the app's own Jamf install policy.
   trigger="$(app "$i" InstallTrigger)"
-  if [[ -n "$problems" && -n "$trigger" ]]; then
+  if [[ -n "$problems" && -n "$trigger" && -n "$NO_JAMF" ]]; then
+    log "Offline: the reinstall of $name waits until Jamf Pro can be reached"
+    issue_step reinstall offline
+    held=1 jamf_wait=1
+  elif [[ -n "$problems" && -n "$trigger" ]]; then
     ask="$(app "$i" PromptBeforeReinstall false)"
     left=$(( DEFERRAL_LIMIT - $(state_get "${id}.Deferrals" 0) ))
     rc=0
@@ -791,6 +936,12 @@ heal_app() {
     fi
   fi
 
+  if [[ -z "$problems" && -z "$DRY_RUN" ]] && [[ -n "$NO_INTERNET" ]] && app_needs_net "$i"; then
+    log "$name: the offline checks pass after the repair; the rest wait for the internet"
+    issue_end offline "$fixed_by" false
+    [[ -n "$SS_ALL_APPS" ]] && report "$i" "$name" pending "Checked offline"
+    return
+  fi
   if [[ -z "$problems" && -z "$DRY_RUN" ]]; then
     log "$name repaired ($found)"
     issue_end fixed "$fixed_by" false
@@ -802,18 +953,21 @@ heal_app() {
   fi
   result=1
 
-  # A deferred reinstall or a user's own Self Service check isn't a failed
-  # repair run, so neither can push the app to escalation on its own
+  # A held reinstall (deferred, or waiting for Jamf), a user's own Self
+  # Service check or a run without internet isn't a failed repair run, so
+  # none can push the app to escalation alone
   failures="$(state_get "${id}.FailedRuns" 0)"
   [[ "$failures" =~ ^[0-9]+$ ]] || failures=0
-  if [[ -z "$held" && -z "$SS_ALL_APPS" ]]; then
+  if [[ -z "$held" && -z "$SS_ALL_APPS" && -z "$NO_INTERNET" ]]; then
     failures=$(( failures + 1 ))
     state_set "${id}.FailedRuns" -int "$failures"
   fi
-  if [[ -n "$held" ]]; then issue_end deferred "" false; else issue_end still_broken "" false; fi
+  if [[ -n "$NO_INTERNET" || -n "$jamf_wait" ]]; then issue_end offline "" false
+  elif [[ -n "$held" ]]; then issue_end deferred "" false
+  else issue_end still_broken "" false; fi
   day=$(( (NOW - since) / 86400 + 1 ))
   limit="$(app_limit "$i")"
-  log "$name still unhealthy ($failures/$MAX_FAILURES failed runs, day $day of $limit): $problems"
+  log "$name still unhealthy ($failures/$MAX_FAILURES failed runs, day $day of $limit${OFFLINE:+, offline}): $problems"
 
   if (( limit > 0 && day > limit )); then
     # Overdue: escalate once more, and remind the user on a slower clock
@@ -1372,7 +1526,7 @@ card_open() {
   local msg="$1" b1="$2" b2="$3" t items=() h
   shift 3
   for t in "$@"; do items+=(--listitem "$(csv_safe "$t"),status=pending,statustext=Waiting"); done
-  h=$(( 240 + 40 * $# ))
+  h=$(( 240 + 40 * $# + ${CARD_PAD:-0} ))
   SS_CMD="$(/usr/bin/mktemp /var/tmp/${SCRIPT_NAME}.ss.XXXXXX)" || return 1
   /bin/chmod 644 "$SS_CMD"
   CARD_B2="$b2"
@@ -1428,9 +1582,7 @@ mac_check() {
   local kb boot days n p
   case "$1" in
     Internet)
-      [[ -n "$INTERNET_URL" ]] || return 0
-      /usr/bin/curl -fsS --proto '=https' --max-time 8 -o /dev/null --url "$INTERNET_URL" 2>/dev/null \
-        || print -r -- "Can't reach the internet" ;;
+      internet_ok || print -r -- "Can't reach the internet" ;;
     Disk)
       (( MIN_FREE_GB > 0 )) || return 0
       kb="$(/bin/df -k /System/Volumes/Data 2>/dev/null | /usr/bin/awk 'NR==2 {print $4}')"
@@ -1466,8 +1618,9 @@ mac_fix() {
   return 0
 }
 
-# has_help - somewhere to send a Get help request
-has_help() { [[ "$SUPPORT_URL" == https://* || -n "$WEBHOOK_URL" ]]; }
+# has_help - somewhere to send a Get help request (offline, the ticket form
+# can't open, but a webhook request can wait in the queue)
+has_help() { [[ -n "$WEBHOOK_URL" ]] || [[ "$SUPPORT_URL" == https://* && -z "$NO_INTERNET" ]]; }
 
 # get_help <app> <symptom> [step tried...] - the webhook gets the details,
 # and the ticket form opens with {app} and {details} filled in
@@ -1478,6 +1631,14 @@ get_help() {
   (( $# )) && details+=" ${PERSONA_NAME} tried: ${(j:, :)@}."
   details+=" Still not working."
   escalate "$title" "$details" 0 0 false user
+  if [[ -n "$NO_INTERNET" && -z "$WEBHOOK_URL" ]]; then
+    CARD_HEIGHT=300 result_card fail "**This Mac is offline, so I can't send this to ${TEAM_NAME} yet.**<br><br>Click **Get help** again once you're back online, or contact them now.$(support_line)" --button1text "Done"
+    return 0
+  fi
+  if [[ -n "$NO_INTERNET" ]]; then
+    CARD_HEIGHT=300 result_card ok "**Saved for ${TEAM_NAME}.**<br><br>This Mac is offline, so I'll send it as soon as it's back online. You won't have to explain it again.$(support_line)" --button1text "Done"
+    return 0
+  fi
   if [[ "$SUPPORT_URL" == https://* ]]; then
     url="$(support_url "$title")"
     url="${url//\{details\}/$(urlencode "$details")}"
@@ -2823,8 +2984,11 @@ typed_issue() {
 # attention is listed. Returns 10 if the user wants to report an app.
 scan_mac() {
   local all=() ids=() titles=() probs=() k t p n total rc frc fixed=0 left=() needs=() hints=() msg restart_due="" i
+  local CARD_PAD=0 offline_note=""
+  # The connection first: once it's fixed, the apps can be fixed fully
+  all=(mac:Internet)
   for (( i = 0; i < APP_COUNT; i++ )); do all+=("app:$i"); done
-  for p in Internet Disk Restart Updates Printing; do all+=("mac:$p"); done
+  for p in Disk Restart Updates Printing; do all+=("mac:$p"); done
   total=${#all}
 
   # Watch: every check behind a progress bar; keep only the problems
@@ -2839,17 +3003,18 @@ scan_mac() {
   done
   progress_close
   n=${#ids}
-  log "Self Service scan: $n of $total need attention"
+  log "Self Service scan: $n of $total need attention${OFFLINE:+ (offline: ${OFFLINE})}"
+  [[ -n "$OFFLINE" ]] && { offline_note="<br><br>This Mac is offline, so I'll skip what needs the internet and fix the rest."; CARD_PAD=40; }
 
   if (( n == 0 )); then
-    result_card ok "**Everything looks good.**<br><br>All ${total} checks passed. If an app is still acting up, click **Report an app**." \
+    CARD_HEIGHT=$(( 290 + CARD_PAD )) result_card ok "**Everything looks good.**<br><br>All ${total} checks passed. If an app is still acting up, click **Report an app**.${offline_note}" \
       --button1text "Done" --button2text "Report an app"
     (( $? == 2 )) && return 10
     return 0
   fi
 
   CARD_EXTRA=()
-  card_open "**I found ${n} thing$( (( n > 1 )) && print s) to fix.**<br><br>The other $(( total - n )) checks passed. Click **Fix them** and I'll take care of what I can, then check again." \
+  card_open "**I found ${n} thing$( (( n > 1 )) && print s) to fix.**<br><br>The other $(( total - n )) checks passed. Click **Fix them** and I'll take care of what I can, then check again.${offline_note}" \
     "Fix them" "Report an app" "${titles[@]}"
   for (( k = 1; k <= n; k++ )); do card_item $(( k - 1 )) fail "${probs[k]}"; done
   card_wait; rc=$?
@@ -2860,6 +3025,7 @@ scan_mac() {
   ISSUE_SOURCE="selfservice-scan" SS_ALL_APPS=1
   [[ "${probs[(r)Not restarted*]}" == Not* ]] && is_on "$MAGIC_REBOOT" && restart_due=1
   [[ -n "$restart_due" ]] && CARD_EXTRA=(--infobuttontext "Magic reboot")
+  CARD_PAD=0
   card_open "**Fixing...**<br><br>Keep working, I'll let you know." "Done" "Get help" "${titles[@]}"
   for (( k = 1; k <= n; k++ )); do
     card_item $(( k - 1 )) wait "Fixing"
@@ -2878,6 +3044,8 @@ scan_mac() {
           p="$(mac_check "${ids[k]#mac:}")"
           if [[ -z "$p" ]]; then issue_step "${ids[k]#mac:}" fixed; issue_end fixed "${ids[k]#mac:}" false
           else issue_step "${ids[k]#mac:}" no_change; issue_end still_broken "" false; fi
+          # Back online: the rest of the list gets the full fix
+          [[ "${ids[k]}" == mac:Internet && -z "$p" ]] && { net_check; queue_send; }
         fi ;;
     esac
     if (( frc == 3 )); then
@@ -2889,7 +3057,7 @@ scan_mac() {
       card_item $(( k - 1 )) fail "Still broken"; left+=("${titles[k]}: ${p}")
     fi
   done
-  (( fixed )) && [[ -z "$DRY_RUN" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
+  (( fixed )) && [[ -z "$DRY_RUN" && -z "$NO_JAMF" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
 
   if (( ${#left} )); then
     msg="**I fixed ${fixed} of ${n}.** "
@@ -2924,7 +3092,7 @@ step_ok() {
     Relaunch)                                 [[ -d "$app_path" ]] ;;
     ClearCache)                               (( app >= 0 )) && [[ "$(ss "$app" CachePaths 0)" != 0 ]] ;;
     ClearCacheCookies|PrivacyCheck|ScreenSharing) [[ -n "$bid" ]] ;;
-    Update)                                   [[ -e "$app_path/Contents/_MASReceipt/receipt" || -n "$trig" ]] ;;
+    Update)                                   [[ -z "$NO_INTERNET" ]] && [[ -e "$app_path/Contents/_MASReceipt/receipt" || ( -n "$trig" && -z "$NO_JAMF" ) ]] ;;
     *)                                        return 0 ;;
   esac
 }
@@ -2961,6 +3129,8 @@ ladder() {
   ask="Is ${title} working now?"
   (( app == -1 )) && ask="Is it working now?"
   issue_start selfservice "$title" "$bid" "$symptom" "$ver"
+  (( $# )) || [[ -z "$OFFLINE" ]] \
+    || GIVEUP_MSG="**That fix needs a connection this Mac doesn't have right now.**<br><br>Try again once you're back online."
 
   for step in $(best_first "$title" "$@"); do
     label="$(step_label "$app" "$step")"
@@ -3009,7 +3179,11 @@ give_up() {
   fi
   GIVEUP_MSG=""
   if has_help; then
-    msg+="<br><br>Click **Get help** and ${TEAM_NAME} gets all of this, so you won't have to explain it again."
+    if [[ -n "$NO_INTERNET" ]]; then
+      msg+="<br><br>Click **Get help** and I'll send ${TEAM_NAME} all of this as soon as this Mac is back online."
+    else
+      msg+="<br><br>Click **Get help** and ${TEAM_NAME} gets all of this, so you won't have to explain it again."
+    fi
     btn=(--button1text "Get help" --button2text "Close")
   else
     msg+="$(support_line)"
@@ -3123,6 +3297,11 @@ if [[ $EUID -ne 0 && -z "$DRY_RUN" ]]; then
 fi
 [[ -z "$DRY_RUN" ]] && { : >> "$LOG_FILE"; /bin/chmod 600 "$LOG_FILE"; } 2>/dev/null
 
+# Online? Then send what an offline run queued, and keep the icon local
+net_check
+queue_send
+persona_icon
+
 if [[ -n "$SELF_SERVICE" ]]; then
   if ! is_on "$APP_REPORTS_SELF_SERVICE"; then
     log "Self Service troubleshooter is off: set APP_REPORTS_SELF_SERVICE (or AppReportsSelfService in the profile) to on"
@@ -3133,7 +3312,7 @@ if [[ -n "$SELF_SERVICE" ]]; then
   exit $?
 fi
 
-log "A.S.H. $ASH_VERSION: checking $APP_COUNT required app(s) from the $APPS_FROM list as $PERSONA_NAME"
+log "A.S.H. $ASH_VERSION: checking $APP_COUNT required app(s) from the $APPS_FROM list as $PERSONA_NAME${OFFLINE:+ (offline: ${OFFLINE})}"
 for (( i = 0; i < APP_COUNT; i++ )); do
   heal_app "$i"
 done
@@ -3155,5 +3334,5 @@ if [[ -z "$DRY_RUN" ]]; then
   prune_stats
 fi
 
-[[ -z "$DRY_RUN" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
+[[ -z "$DRY_RUN" && -z "$NO_JAMF" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
 exit $result
