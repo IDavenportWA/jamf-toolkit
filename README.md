@@ -58,6 +58,7 @@ Inventory collection — endpoint visibility, software inventory, and verificati
 | Extension Attribute | Purpose |
 |---|---|
 | [AgentHealth](ExtensionAttributes/AgentHealth) | Whether every required app is installed, running and current, not just present, and whether it is past the compliance deadline. The self-heal queue |
+| [AgentSelfHealStats](ExtensionAttributes/AgentSelfHealStats) | Three EAs on top of Agent Self-Heal: last run (catch Macs where it stopped), repairs this month (tickets avoided), and deferrals per user |
 | [AIAppInventory](ExtensionAttributes/AIAppInventory) | Every AI app, agentic coding CLI and local-model runtime, with versions. The count an AI allowlist starts from |
 | [SecureTokenUsers](ExtensionAttributes/SecureTokenUsers) | Which accounts can actually unlock a FileVault volume — the state FileVault depends on and inventory does not expose |
 | [AppAutoPatchStatus](ExtensionAttributes/AppAutoPatchStatus) | App Auto-Patch results per title, split into successes and failures |
@@ -93,7 +94,7 @@ Several of these are designed as pairs — a control that enforces something, an
 | FileVault enforcement | [SecureTokenUsers](ExtensionAttributes/SecureTokenUsers) |
 | App Auto-Patch | [AppAutoPatchStatus](ExtensionAttributes/AppAutoPatchStatus) |
 | [RestartMac](Scripts/RestartMac) | [SystemUptime](ExtensionAttributes/SystemUptime) |
-| [AgentSelfHeal](Scripts/AgentSelfHeal) | [AgentHealth](ExtensionAttributes/AgentHealth) |
+| [AgentSelfHeal](Scripts/AgentSelfHeal) | [AgentHealth](ExtensionAttributes/AgentHealth), [AgentSelfHealStats](ExtensionAttributes/AgentSelfHealStats) |
 | AI app allowlist | [AIAppInventory](ExtensionAttributes/AIAppInventory) |
 
 ---

@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.1
+#                   Version : 1.2
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -14,6 +14,8 @@
 #   1.1: Compliance deadline with a red overdue pop-up, one pop-up per run
 #        with each app's own icon, support contacts, Slack/Teams webhook
 #        formats, timeouts on every check, hardening from code review.
+#   1.2: Records last run, monthly repairs and deferrals for the
+#        AgentSelfHealStats Extension Attributes.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -495,6 +497,32 @@ report() {
   report_names+=("$2 ($4)")
 }
 
+# Fleet stats for the AgentSelfHealStats Extension Attributes. Underscore
+# keys can't collide with app ids (letters and digits only), and all_clear
+# never touches them. Kept for this month and the two before it.
+MONTH="$(/bin/date -r "$NOW" +%Y-%m)"
+
+# stat_bump <Repairs|Deferred> <app name>
+stat_bump() {
+  [[ -n "$DRY_RUN" ]] && return
+  local key="_${1}.${MONTH}.${2}"
+  local n="$(state_get "$key" 0)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  state_set "$key" -int $(( n + 1 ))
+}
+
+prune_stats() {
+  [[ -n "$DRY_RUN" || ! -f "$STATE_PLIST" ]] && return
+  local cutoff key
+  cutoff="$(/bin/date -v-2m -r "$NOW" +%Y-%m)"
+  /usr/bin/plutil -convert json -o - "$STATE_PLIST" 2>/dev/null \
+    | /usr/bin/grep -oE '"_(Repairs|Deferred)\.[0-9]{4}-[0-9]{2}\.[^"]*"' \
+    | while IFS= read -r key; do
+        key="${key//\"/}"
+        [[ "${${key#*.}%%.*}" < "$cutoff" ]] && /usr/bin/defaults delete "$STATE_PLIST" "$key" 2>/dev/null
+      done
+}
+
 # all_clear <id> - forget a now-healthy app. Writes nothing (and creates no
 # state file) when there was nothing to forget.
 all_clear() {
@@ -558,6 +586,7 @@ heal_app() {
     if (( rc == 1 )); then
       state_set "${id}.Deferrals" -int $(( DEFERRAL_LIMIT - left + 1 ))
       log "$name reinstall deferred by the user ($(( left - 1 )) left)"
+      stat_bump Deferred "$name"
       result=1
       return
     elif (( rc == 2 )); then
@@ -577,6 +606,7 @@ heal_app() {
   if [[ -z "$problems" && -z "$DRY_RUN" ]]; then
     log "$name repaired ($found)"
     all_clear "$id"
+    stat_bump Repairs "$name"
     report "$i" "$name" success "Fixed"
     return
   fi
@@ -636,6 +666,12 @@ if notify_user; then
       *) state_set "$key" -int "$NOW" ;;
     esac
   done
+fi
+
+# Heartbeat for the AgentSelfHealStats last-run EA, then tidy old stats
+if [[ -z "$DRY_RUN" ]]; then
+  state_set _LastRun -int "$NOW"
+  prune_stats
 fi
 
 [[ -z "$DRY_RUN" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
