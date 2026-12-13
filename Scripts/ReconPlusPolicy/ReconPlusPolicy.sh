@@ -4,10 +4,13 @@
 #
 #                    Author : Isaac Davenport
 #                   Created : 07-22-2026
-#             Last Modified : 09-02-2026
-#                   Version : 1.2
+#             Last Modified : 12-13-2026
+#                   Version : 1.3
 #               Tested with : macOS 26.5.2
 #
+#   1.3: Step 2 stops other jamf runs but spares the one running this
+#        script, so a Self Service run finishes and logs normally. swiftDialog
+#        installs also require Gatekeeper "accepted".
 #   1.2: The swiftDialog command and output files are created with mktemp
 #        instead of fixed, predictable /var/tmp paths. This runs as root, so
 #        a pre-planted symlink at the old fixed path would have had root
@@ -27,14 +30,14 @@
 #
 # Runs:
 #   1. jamf recon
-#   2. killall jamf
+#   2. stop other (stuck) jamf runs
 #   3. jamf policy
 #
 # Displays live command output and success/failure status in one movable window.
 #
-# NOTE: Run manually (sudo) or via Self Service. Do NOT deploy as a
-# check-in-triggered policy - killall jamf kills the policy's own parent
-# process and the policy log will stick at "Pending".
+# NOTE: Run manually (sudo) or via Self Service. Step 2 stops other jamf
+# runs but spares the one running this script, so the policy can finish.
+# Don't attach it to check-in: it would interrupt other policies.
 ################################################################################
 
 ###############################################################################
@@ -326,7 +329,7 @@ launchctl asuser "$USER_UID" \
         --windowbuttons "min,max" \
         --ontop \
         --listitem "Jamf Recon,status=pending" \
-        --listitem "Stop Jamf Processes,status=pending" \
+        --listitem "Stop Other Jamf Runs,status=pending" \
         --listitem "Jamf Policy,status=pending" \
         --button1text "Close" \
         --button1disabled \
@@ -357,24 +360,37 @@ RECON_EXIT_CODE=$?
 ###############################################################################
 
 set_list_status 1 "wait" "Running"
-update_message "killall jamf" "Checking for running Jamf processes..."
+update_message "Stop other jamf runs" "Checking for other Jamf runs..."
 
-if pgrep -x "jamf" >/dev/null 2>&1; then
+# Stop other jamf runs, but never the jamf process running this script (a
+# Self Service or policy run), or the policy would kill itself.
+ANCESTORS=" "
+pid=$$
+while [[ -n "$pid" && "$pid" -gt 1 ]]; do
+    ANCESTORS+="$pid "
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+done
+OTHER_JAMF=()
+for pid in $(pgrep -x "jamf" 2>/dev/null); do
+    [[ "$ANCESTORS" == *" $pid "* ]] || OTHER_JAMF+=("$pid")
+done
 
-    KILL_OUTPUT=$(killall jamf 2>&1)
+if (( ${#OTHER_JAMF[@]} )); then
+
+    KILL_OUTPUT=$(kill "${OTHER_JAMF[@]}" 2>&1)
     KILL_EXIT_CODE=$?
 
     if [[ -n "$KILL_OUTPUT" ]]; then
         echo "$KILL_OUTPUT" >> "$OUTPUT_FILE"
-        update_message "killall jamf" "$KILL_OUTPUT"
+        update_message "Stop other jamf runs" "$KILL_OUTPUT"
     fi
 
     if [[ "$KILL_EXIT_CODE" -eq 0 ]]; then
         set_list_status 1 "success" "Stopped"
-        update_message "killall jamf" "Jamf processes stopped successfully."
+        update_message "Stop other jamf runs" "Other Jamf runs stopped."
     else
         set_list_status 1 "fail" "Failed - exit code $KILL_EXIT_CODE"
-        update_message "killall jamf" \
+        update_message "Stop other jamf runs" \
             "${KILL_OUTPUT:-Unable to stop one or more Jamf processes.}"
     fi
 
@@ -382,7 +398,7 @@ else
     KILL_EXIT_CODE=0
 
     set_list_status 1 "success" "No processes running"
-    update_message "killall jamf" "No running Jamf processes were found."
+    update_message "Stop other jamf runs" "No other Jamf runs were found."
 fi
 
 ###############################################################################

@@ -88,7 +88,7 @@ Inventory collection - endpoint visibility, software inventory, and verification
 | [SuperStatus](ExtensionAttributes/SuperStatus) | Current S.U.P.E.R. workflow state, normalised into simple categories |
 | [JamfConnectUsers](ExtensionAttributes/JamfConnectUsers) | Which local accounts were created by Jamf Connect |
 | [GoogleChromeVersion](ExtensionAttributes/GoogleChromeVersion) | Installed Chrome version |
-| [SystemUptime](ExtensionAttributes/SystemUptime) | Current uptime - a practical patch-compliance signal |
+| [SystemUptime](ExtensionAttributes/SystemUptime) | Days since the last restart (Integer) - a practical patch-compliance signal |
 
 ## Config Profiles
 

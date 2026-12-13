@@ -51,10 +51,16 @@ fi
 
 echo "$targetUser is not an admin, promoting..."
 
-if /usr/sbin/dseditgroup -o edit -a "$targetUser" -t user admin; then
-    echo "$targetUser promoted to admin"
-else
+if ! /usr/sbin/dseditgroup -o edit -a "$targetUser" -t user admin; then
     echo "Failed to promote $targetUser"
+    exit 1
+fi
+
+# Verify: the edit can exit 0 without the change taking effect
+if /usr/sbin/dseditgroup -o checkmember -m "$targetUser" admin >/dev/null 2>&1; then
+    echo "$targetUser promoted to admin (verified)"
+else
+    echo "Promotion of $targetUser did not take effect"
     exit 1
 fi
 

@@ -375,7 +375,7 @@ touch_id_status () {
 
 force_touch_id () {
   while true; do
-    open "x-apple.systempreferences:com.apple.Touch-ID-Settings.extension" 2>/dev/null
+    runAsUser /usr/bin/open "x-apple.systempreferences:com.apple.Touch-ID-Settings.extension" 2>/dev/null
 
     # Opens in the bottom-right corner (moveable) and is never repositioned,
     # so it stays clear of the System Settings Touch ID pane.

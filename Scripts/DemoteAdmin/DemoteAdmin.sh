@@ -52,12 +52,17 @@ if ! /usr/sbin/dseditgroup -o checkmember -m "$currentUser" admin >/dev/null 2>&
 fi
 
 # Demote to standard rights
-if /usr/sbin/dseditgroup -o edit -n /Local/Default -d "$currentUser" -t user admin; then
-    echo "$currentUser demoted to standard rights"
-else
+if ! /usr/sbin/dseditgroup -o edit -n /Local/Default -d "$currentUser" -t user admin; then
     echo "Failed to demote $currentUser"
     exit 1
 fi
+
+# Verify: still an admin (e.g. through a nested group) counts as a failure
+if /usr/sbin/dseditgroup -o checkmember -m "$currentUser" admin >/dev/null 2>&1; then
+    echo "$currentUser is still an admin after demotion"
+    exit 1
+fi
+echo "$currentUser demoted to standard rights (verified)"
 
 # Let the user know their rights changed
 if [ -x "$jhelp" ]; then
