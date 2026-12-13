@@ -2,7 +2,7 @@
 
 <p align="center"><b>A.S.H.</b> uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
 
-<p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=ash-v*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
+<p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=A.S.H.*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
 
 **Keeps the apps a Mac must have (EDR, VPN, DLP, MDM agents) installed, running and current, and only opens a ticket once the automation has run out of moves.**
 
