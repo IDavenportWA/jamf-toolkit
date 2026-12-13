@@ -23,7 +23,7 @@
 #   0 this month
 #   4 this month: Microsoft Teams 3, Zoom 1
 #
-# Smart group:  AgentSelfHeal Deferrals  not like  0 this month
+# Smart group:  A.S.H. Deferrals  not like  0 this month
 #               = users to talk to before their deferrals run out.
 ################################################################################
 

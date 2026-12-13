@@ -26,8 +26,8 @@
 #   Unhealthy: Zscaler (not connected, day 3 of 14)
 #   Unhealthy OVERDUE: Zscaler (not connected, day 16 of 14)
 #
-# Smart groups:  AgentHealth like Unhealthy  = the self-heal queue
-#                AgentHealth like OVERDUE    = out of compliance
+# Smart groups:  A.S.H. Health like Unhealthy  = the self-heal queue
+#                A.S.H. Health like OVERDUE  = out of compliance
 # Use "like Unhealthy", not "not like Healthy": Jamf's like is a
 # case-insensitive substring match, and "Unhealthy" contains "healthy".
 #

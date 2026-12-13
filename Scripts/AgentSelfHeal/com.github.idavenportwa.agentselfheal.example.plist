@@ -107,5 +107,34 @@
       <key>PromptBeforeReinstall</key><true/>
     </dict>
   </array>
+
+  <!-- Users reporting an app: off unless one of these is true -->
+  <key>AppReportsSelfService</key><true/>
+  <key>AppReportsEverywhere</key><false/>
+  <key>SelfServiceTrigger</key><string>ash-report</string>
+  <key>SelfServiceApps</key>
+  <array>
+    <dict>
+      <key>Name</key><string>Zoom</string>
+      <key>Path</key><string>/Applications/zoom.us.app</string>
+      <key>BundleID</key><string>us.zoom.xos</string>
+      <key>ProcessName</key><string>zoom.us</string>
+      <key>InstallTrigger</key><string>install-zoom</string>
+      <key>CachePaths</key>
+      <array>
+        <string>Library/Caches/us.zoom.xos</string>
+      </array>
+      <key>CustomFixes</key>
+      <array>
+        <dict>
+          <key>Label</key><string>Reset Zoom's settings</string>
+          <key>Command</key><string>/usr/bin/defaults delete us.zoom.xos</string>
+          <key>RunAsUser</key><true/>
+          <key>QuitFirst</key><true/>
+          <key>DoneMessage</key><string>Done. Zoom is back to its default settings.</string>
+        </dict>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>
