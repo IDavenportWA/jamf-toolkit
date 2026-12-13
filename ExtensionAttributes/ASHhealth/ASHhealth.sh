@@ -161,6 +161,20 @@ app_version() {
   fi
 }
 
+# proc_running <name> [app path] - a process with exactly this name runs as
+# root, or from inside the app's own bundle. A renamed copy a user starts
+# from their home folder doesn't count, and long names work (pgrep -x only
+# sees the first 16 characters).
+proc_running() {
+  local uid comm
+  /bin/ps -A -o uid=,comm= 2>/dev/null | while read -r uid comm; do
+    [[ "${comm:t}" == "$1" ]] || continue
+    (( uid == 0 )) && return 0
+    [[ -n "$2" && "$comm" == "${2%/}"/* ]] && return 0
+  done
+  return 1
+}
+
 # app_problems <index> - prints "" when healthy, else every failed check
 # separated by "; "
 app_problems() {
@@ -174,7 +188,7 @@ app_problems() {
   fi
 
   process="$(app "$i" ProcessName)"
-  if [[ -n "$process" ]] && ! /usr/bin/pgrep -xq "$process"; then
+  if [[ -n "$process" ]] && ! proc_running "$process" "$app_path"; then
     problems+=("not running")
   fi
 

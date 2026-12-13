@@ -1,0 +1,48 @@
+# Publishes an A.S.H. release when a tag like ash-v1.3.1 is pushed.
+# The tag must match ASH_VERSION in the script and have a CHANGELOG section,
+# or nothing is published.
+name: Release A.S.H.
+
+on:
+  push:
+    tags: ['ash-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag, script and changelog agree
+        run: |
+          v="${GITHUB_REF_NAME#ash-v}"
+          grep -q "^ASH_VERSION=\"${v}\"$" Scripts/AgentSelfHeal/AgentSelfHeal.sh \
+            || { echo "::error::ASH_VERSION in AgentSelfHeal.sh is not ${v}"; exit 1; }
+          grep -q "^## \[${v}\]" Scripts/AgentSelfHeal/CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no [${v}] section"; exit 1; }
+
+      - name: Release notes from the changelog
+        run: |
+          v="${GITHUB_REF_NAME#ash-v}"
+          awk -v h="## [${v}]" 'index($0, h) == 1 {f = 1; next} /^## \[/ {f = 0} f' \
+            Scripts/AgentSelfHeal/CHANGELOG.md > notes.md
+          printf '\n---\n\nFull history: [CHANGELOG.md](https://github.com/%s/blob/%s/Scripts/AgentSelfHeal/CHANGELOG.md)\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#ash-v}"
+          gh release create "$GITHUB_REF_NAME" --title "A.S.H. ${v}" --notes-file notes.md \
+            Scripts/AgentSelfHeal/AgentSelfHeal.sh \
+            ConfigProfiles/ASH/ASH-DavenportLabs.example.mobileconfig \
+            Scripts/AgentSelfHeal/com.github.idavenportwa.agentselfheal.example.plist \
+            ExtensionAttributes/ASHhealth/ASHhealth.sh \
+            ExtensionAttributes/ASHstats/ASHstatsLastRun.sh \
+            ExtensionAttributes/ASHstats/ASHstatsRepairs.sh \
+            ExtensionAttributes/ASHstats/ASHstatsDeferrals.sh

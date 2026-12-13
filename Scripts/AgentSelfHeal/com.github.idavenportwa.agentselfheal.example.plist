@@ -49,7 +49,7 @@
   <!-- The apps this Mac must have to be compliant. Per app:
        Name            shown to the user and in the webhook
        Path            must exist, or the app is "not installed"
-       ProcessName     optional, must be running (pgrep -x)
+       ProcessName     optional, must be running as root or from inside Path
        Checks          optional, each Command must exit 0 or its Label is reported
        VersionCommand  optional, prints the version (else read from Path's Info.plist)
        MinimumVersion  optional

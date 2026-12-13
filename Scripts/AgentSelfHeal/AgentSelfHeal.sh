@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.3
+#                   Version : 1.3.1
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -19,6 +19,7 @@
 #   1.3: Users can report an app (from Self Service or every pop-up, both
 #        off by default): pick an app, or Browse for any app, then a fix.
 #        Privacy check, cache and cookies, Magic reboot, pre-filled tickets.
+#   1.3.1: Security and loophole fixes from review. See CHANGELOG.md.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -63,11 +64,12 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 autoload -Uz is-at-least
 
 SCRIPT_NAME="AgentSelfHeal"
+ASH_VERSION="1.3.1"
 DOMAIN="com.github.idavenportwa.agentselfheal"
 LOG_FILE="/var/log/${SCRIPT_NAME}.log"
 STATE_DIR="/Library/Management/${SCRIPT_NAME}"
 STATE_PLIST="${STATE_DIR}/state.plist"
-NOTICE_MARKER="/var/tmp/${SCRIPT_NAME}.notice"
+NOTICE_MARKER="${STATE_DIR}/notice"   # root-owned: users can read it, not write it
 JAMF_BINARY="/usr/local/bin/jamf"
 SW_DIALOG="/usr/local/bin/dialog"
 DEFAULT_ICON="https://raw.githubusercontent.com/IDavenportWA/jamf-toolkit/main/Scripts/AgentSelfHeal/images/agent-self-heal.png"
@@ -227,6 +229,20 @@ app_version() {
   fi
 }
 
+# proc_running <name> [app path] - a process with exactly this name runs as
+# root, or from inside the app's own bundle. A renamed copy a user starts
+# from their home folder doesn't count, and long names work (pgrep -x only
+# sees the first 16 characters).
+proc_running() {
+  local uid comm
+  /bin/ps -A -o uid=,comm= 2>/dev/null | while read -r uid comm; do
+    [[ "${comm:t}" == "$1" ]] || continue
+    (( uid == 0 )) && return 0
+    [[ -n "$2" && "$comm" == "${2%/}"/* ]] && return 0
+  done
+  return 1
+}
+
 # app_problems <index> - prints "" when healthy, else every failed check
 # separated by "; "
 app_problems() {
@@ -240,7 +256,7 @@ app_problems() {
   fi
 
   process="$(app "$i" ProcessName)"
-  if [[ -n "$process" ]] && ! /usr/bin/pgrep -xq "$process"; then
+  if [[ -n "$process" ]] && ! proc_running "$process" "$app_path"; then
     problems+=("not running")
   fi
 
@@ -301,6 +317,8 @@ NOW="$(date +%s)"
 [[ "$DEFERRAL_LIMIT" =~ ^[0-9]+$ ]] || DEFERRAL_LIMIT=3
 [[ "$PROMPT_TIMEOUT" =~ ^[0-9]+$ ]] && (( PROMPT_TIMEOUT > 0 )) || PROMPT_TIMEOUT=300
 [[ "$INSTALL_TIMEOUT" =~ ^[0-9]+$ ]] && (( INSTALL_TIMEOUT > 0 )) || INSTALL_TIMEOUT=1800
+PICK_TIMEOUT="$(pref SelfServiceTimeoutSeconds 600)"
+[[ "$PICK_TIMEOUT" =~ ^[0-9]+$ ]] && (( PICK_TIMEOUT > 0 )) || PICK_TIMEOUT=600
 [[ "$NOTICE_TIMEOUT" =~ ^[0-9]+$ ]] || NOTICE_TIMEOUT=60
 [[ "$REMINDER_HOURS" =~ ^[0-9]+$ ]] || REMINDER_HOURS=24
 is_off() { [[ "${1:l}" == "false" || "$1" == "0" ]]; }
@@ -343,8 +361,9 @@ run_dialog() {
 }
 
 # ask_reinstall <app name> <deferrals left>
-#   0 = fix now (or nobody to ask), 1 = user chose Later or let it time out,
-#   2 = the prompt itself failed: don't reinstall and don't use a deferral
+#   0 = fix now (or nobody to ask), 1 = user chose Later, let it time out or
+#   quit it, 2 = the prompt itself failed: don't reinstall and don't use a
+#   deferral. Either way the compliance clock and escalation still run.
 ask_reinstall() {
   local name="$1" left="$2" times="times" rc
   (( left == 1 )) && times="time"
@@ -360,15 +379,22 @@ ask_reinstall() {
   rc=$?
   case $rc in
     0) return 0 ;;
-    2|4) return 1 ;;   # Later, or timed out: both count as a deferral
+    2|4|10) return 1 ;;   # Later, timed out or quit (Cmd-Q): all use a deferral
     *) log "Reinstall prompt for $name failed (swiftDialog exit $rc)"; return 2 ;;
   esac
+}
+
+# support_url [app name] - SupportURL with {app} filled in (or removed)
+support_url() {
+  local a=""
+  [[ -n "$1" ]] && a="$(urlencode "$1")"
+  print -r -- "${SUPPORT_URL//\{app\}/$a}"
 }
 
 # support_line - how to reach the support team, for the message body
 support_line() {
   local parts=()
-  [[ -n "$SUPPORT_URL" ]] && parts+=("[Open a ticket](${SUPPORT_URL})")
+  [[ -n "$SUPPORT_URL" ]] && parts+=("[Open a ticket]($(support_url "${report_problem_apps[1]}"))")
   [[ -n "$SUPPORT_CHAT_URL" ]] && parts+=("[Chat with us](${SUPPORT_CHAT_URL})")
   [[ -n "$SUPPORT_PHONE" ]] && parts+=("${SUPPORT_PHONE}")
   [[ -n "$SUPPORT_EMAIL" ]] && parts+=("[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})")
@@ -418,7 +444,7 @@ notify_user() {
       args=(--overlayicon "SF=exclamationmark.triangle.fill,colour=#DC2626" --blurscreen --hidedefaultkeyboardaction)
       ;;
   esac
-  [[ -n "$SUPPORT_URL" && "$level" != "fixed" ]] && args+=(--infobuttontext "Open a ticket" --infobuttonaction "$SUPPORT_URL")
+  [[ -n "$SUPPORT_URL" && "$level" != "fixed" ]] && args+=(--infobuttontext "Open a ticket" --infobuttonaction "$(support_url "${report_problem_apps[1]}")")
   [[ -n "$snd" && -f "$snd" ]] && args+=(--sound "$snd")
   local report=""
   is_on "$APP_REPORTS_EVERYWHERE" && [[ "$SS_TRIGGER" =~ ^[A-Za-z0-9._-]+$ ]] && { report=1; args+=(--button2text "Report an app"); }
@@ -431,6 +457,8 @@ notify_user() {
 
   # Close this tool's pop-up from an earlier run, so ignored ones don't pile up
   /usr/bin/pkill -U "$CONSOLE_UID" -f -- "--commandfile ${NOTICE_MARKER}" 2>/dev/null
+  /bin/mkdir -p "$STATE_DIR" && /bin/chmod 755 "$STATE_DIR"
+  /bin/rm -f "$NOTICE_MARKER"; : > "$NOTICE_MARKER"; /bin/chmod 644 "$NOTICE_MARKER"
   height=$(( 200 + 60 * ${#report_items} ))
   if [[ "$level" != "fixed" && -n "$(support_line)" ]]; then
     (( height += 70 ))
@@ -482,7 +510,9 @@ escalate() {
   local serial host text payload
   serial="$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformSerialNumber/ {print $4}')"
   host="$(/usr/sbin/scutil --get ComputerName 2>/dev/null)"
-  text="${PERSONA_NAME}: ${name} is still broken on ${host} (${serial}) after ${failures} repair runs, day ${day}"
+  text="${PERSONA_NAME}: ${name} is still broken on ${host} (${serial})"
+  if (( failures > 0 )); then text+=" after ${failures} repair runs"; else text+=" (the user has put off the reinstall)"; fi
+  text+=", day ${day}"
   [[ "$overdue" == "true" ]] && text+=", OVERDUE"
   text+=". Problems: ${problems}"
 
@@ -526,6 +556,7 @@ report_items=()     # swiftDialog list items (JSON), for the pop-up
 report_names=()
 report_broken=()
 report_overdue=()
+report_problem_apps=()   # broken or overdue, for the ticket link's {app}
 notify_keys=()      # state to write only once the pop-up has really shown
 result=0
 fixed_any=""        # something was repaired this run
@@ -587,7 +618,7 @@ all_clear() {
 
 heal_app() {
   local i="$1" name id problems found restart trigger ask left failures rc
-  local since day limit last
+  local since day limit last held=""
   name="$(app "$i" Name "App $((i + 1))")"
   id="$(app_id "$i")"
 
@@ -635,13 +666,13 @@ heal_app() {
       state_set "${id}.Deferrals" -int $(( DEFERRAL_LIMIT - left + 1 ))
       log "$name reinstall deferred by the user ($(( left - 1 )) left)"
       stat_bump Deferred "$name" "$id"
-      result=1
-      return
+      held=1
     elif (( rc == 2 )); then
-      result=1
-      return
+      held=1
     fi
-    if [[ -n "$DRY_RUN" ]]; then
+    if [[ -n "$held" ]]; then
+      :   # no reinstall this run, but the clock and escalation below still run
+    elif [[ -n "$DRY_RUN" ]]; then
       log "dryrun: would reinstall $name via jamf policy -event $trigger"
     else
       run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" >/dev/null 2>&1
@@ -661,8 +692,14 @@ heal_app() {
   fi
   result=1
 
-  failures=$(( $(state_get "${id}.FailedRuns" 0) + 1 ))
-  state_set "${id}.FailedRuns" -int "$failures"
+  # A deferred reinstall or a user's own Self Service check isn't a failed
+  # repair run, so neither can push the app to escalation on its own
+  failures="$(state_get "${id}.FailedRuns" 0)"
+  [[ "$failures" =~ ^[0-9]+$ ]] || failures=0
+  if [[ -z "$held" && -z "$SS_ALL_APPS" ]]; then
+    failures=$(( failures + 1 ))
+    state_set "${id}.FailedRuns" -int "$failures"
+  fi
   day=$(( (NOW - since) / 86400 + 1 ))
   limit="$(app_limit "$i")"
   log "$name still unhealthy ($failures/$MAX_FAILURES failed runs, day $day of $limit): $problems"
@@ -676,7 +713,7 @@ heal_app() {
     # An hour of slack, so a daily run that drifts earlier still reminds daily
     if (( NOW - last >= REMINDER_HOURS * 3600 - 3600 )) || [[ -n "$SS_ALL_APPS" ]]; then
       report "$i" "$name" fail "Day $day of $limit"
-      report_overdue+=("$name")
+      report_overdue+=("$name"); report_problem_apps+=("$name")
       notify_keys+=("${id}.LastOverdueNotice")
     fi
   elif (( failures >= MAX_FAILURES )); then
@@ -685,7 +722,7 @@ heal_app() {
     fi
     if [[ "$(state_get "${id}.Notified" 0)" != "1" || -n "$SS_ALL_APPS" ]]; then
       report "$i" "$name" error "Day $day of $limit"
-      report_broken+=("$name")
+      report_broken+=("$name"); report_problem_apps+=("$name")
       notify_keys+=("${id}.Notified")
     fi
   elif [[ -n "$SS_ALL_APPS" ]]; then
@@ -820,8 +857,9 @@ pick() {
   out="$(/bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -u "$CONSOLE_USER" "$SW_DIALOG" \
     --title "$PERSONA_NAME" --titlefont size=17 --icon "${PICK_ICON:-$PERSONA_ICON}" --iconsize 96 \
     --messagefont size=13 --width 560 --height "${PICK_HEIGHT:-360}" --moveable --ontop \
+    --timer "${PICK_TIMEOUT:-600}" --hidetimerbar \
     --hidedefaultkeyboardaction "$@" 2>/dev/null)"
-  rc=$?
+  rc=$?   # 4 = nobody answered within PICK_TIMEOUT: treated as closed
   idx="$(print -r -- "$out" | /usr/bin/sed -nE 's/^"SelectedIndex" *: *"?([0-9]+)"?.*/\1/p' | /usr/bin/head -1)"
   print -r -- "$idx"
   return $rc
@@ -859,18 +897,35 @@ progress_done() {
   /bin/rm -f "$SS_CMD"; SS_CMD=""
 }
 
-# quit_app <bundle id> <process name> - ask nicely, then insist
+# user_pids <app path> <process name> - the console user's processes of
+# this app: run from inside its bundle, else named exactly (no regex).
+# Never root's, never another user's.
+user_pids() {
+  local pid comm
+  /bin/ps -U "$CONSOLE_UID" -o pid=,comm= 2>/dev/null | while read -r pid comm; do
+    if [[ -n "$1" && "$comm" == "${1%/}"/Contents/* ]] || [[ -n "$2" && "${comm:t}" == "$2" ]]; then
+      print -r -- "$pid"
+    fi
+  done
+}
+
+# quit_app <bundle id> <process name> [app path] - ask nicely, then insist.
+# Killing runs as the user, so it can't touch anything the user couldn't.
 quit_app() {
-  [[ -n "$2" ]] && /usr/bin/pgrep -x "$2" >/dev/null || return 0   # not running
+  local pids
+  pids=($(user_pids "$3" "$2"))
+  (( ${#pids} )) || return 0   # not running
   [[ -n "$1" ]] && as_user /usr/bin/osascript -e "tell application id \"$1\" to quit" >/dev/null 2>&1
   sleep 3
-  if /usr/bin/pgrep -x "$2" >/dev/null; then
-    /usr/bin/pkill -x "$2"; sleep 2
+  pids=($(user_pids "$3" "$2"))
+  if (( ${#pids} )); then
+    as_user /bin/kill -TERM "${pids[@]}" 2>/dev/null; sleep 2
   fi
 }
 
+# Camera daemons differ by Mac and macOS version; launchd restarts each one
 restart_av() {
-  /usr/bin/killall VDCAssistant AppleCameraAssistant 2>/dev/null
+  /usr/bin/killall VDCAssistant AppleCameraAssistant appleh13camerad cameracaptured 2>/dev/null
   /usr/bin/killall coreaudiod 2>/dev/null
 }
 
@@ -893,14 +948,16 @@ clear_rels() {
     [[ "$rel" == Library/?* && "$rel" != *..* ]] || { log "Skipped unsafe cache path: $rel" >&2; continue; }
     for m in "$home"/${~rel}(N); do
       [[ "${m:A}" == "$home"/Library/?* ]] || continue
-      /bin/rm -rf -- "$m" && (( removed++ ))
+      # As the user: a symlink swapped in can't make root delete anything
+      as_user /bin/rm -rf -- "$m" && (( removed++ ))
     done
   done
   print -r -- "$removed"
 }
 
 user_home() {
-  /usr/bin/dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}'
+  /usr/bin/dscl -plist . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null \
+    | /usr/bin/plutil -extract dsAttrTypeStandard:NFSHomeDirectory.0 raw -o - - 2>/dev/null
 }
 
 # urlencode <text> - for the {app} placeholder in SupportURL
@@ -924,7 +981,7 @@ choose_app() {
 }
 
 # browse_app - let the user pick any app; fills the BROWSE_* globals
-BROWSE_NAME="" BROWSE_BID="" BROWSE_PROC="" BROWSE_PATH=""
+BROWSE_NAME="" BROWSE_BID="" BROWSE_PROC="" BROWSE_PATH="" BROWSE_TRUSTED=""
 browse_app() {
   local p bid info
   p="$(choose_app)" || return 1
@@ -934,7 +991,12 @@ browse_app() {
   bid="$(/usr/bin/defaults read "$info" CFBundleIdentifier 2>/dev/null)"
   # A real bundle ID only: it becomes part of the cache paths cleared below
   [[ "$bid" =~ '^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$' ]] || { log "Self Service: ${p} has no usable bundle ID"; return 1; }
-  BROWSE_PATH="$p" BROWSE_BID="$bid"
+  BROWSE_PATH="$p" BROWSE_BID="$bid" BROWSE_TRUSTED=""
+  # Install triggers are only fired for an app a standard user can't fake:
+  # in /Applications (admin-only) with a valid code signature
+  if [[ "$p" == /Applications/* ]] && /usr/bin/codesign --verify --deep --strict "$p" 2>/dev/null; then
+    BROWSE_TRUSTED=1
+  fi
   BROWSE_PROC="$(/usr/bin/defaults read "$info" CFBundleExecutable 2>/dev/null)"
   BROWSE_NAME="$(/usr/bin/defaults read "$info" CFBundleDisplayName 2>/dev/null)"
   [[ -n "$BROWSE_NAME" ]] || BROWSE_NAME="${${p:t}%.app}"
@@ -991,7 +1053,7 @@ magic_reboot() {
   progress_say "progresstext: Restarting camera and sound services"
   restart_av; sleep 2
   progress_say "progresstext: Clearing stuck print jobs"
-  /usr/bin/cancel -a - 2>/dev/null; sleep 2
+  /usr/bin/cancel -u "$CONSOLE_USER" 2>/dev/null; sleep 2
   progress_say "progresstext: Restarting your Mac to clear memory and start fresh"
   sleep 3
   as_user /usr/bin/osascript -e "$REBOOT_CMD" >/dev/null 2>&1
@@ -1008,6 +1070,18 @@ app_trigger() {
   [[ -n "$BROWSE_TRIGGER" ]] && print -r -- "${BROWSE_TRIGGER//\{bundleid\}/$1}"
 }
 
+# install_ok <trigger> <app path> - run the install policy; 0 only if jamf
+# succeeded, a policy actually ran, and the app is there afterwards
+install_ok() {
+  local out rc
+  out="$(run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)1}" 2>&1)"; rc=$?
+  if (( rc != 0 )) || [[ "$out" == *"No policies were found"* ]]; then
+    log "Self Service: install policy $1 didn't run (exit $rc)"
+    return 1
+  fi
+  [[ -d "$2" ]]
+}
+
 # run_fix <app index, -1 for This Mac, -2 for an app picked with Browse> <fix>
 #   returns 0 if it worked; sets FIX_MSG for the result card
 run_fix() {
@@ -1018,7 +1092,7 @@ run_fix() {
     app_path="$(ss "$i" Path)"; trigger="$(ss "$i" InstallTrigger)"
   elif (( i == -2 )); then
     name="$BROWSE_NAME"; bid="$BROWSE_BID"; proc="$BROWSE_PROC"; app_path="$BROWSE_PATH"
-    trigger="$(app_trigger "$bid")"
+    [[ -n "$BROWSE_TRUSTED" ]] && trigger="$(app_trigger "$bid")"
   fi
   if [[ -n "$DRY_RUN" ]]; then
     log "dryrun: would run $fix for ${name:-This Mac}"
@@ -1027,7 +1101,7 @@ run_fix() {
   fi
   case "$fix" in
     CameraMic)
-      quit_app "$bid" "$proc"
+      quit_app "$bid" "$proc" "$app_path"
       as_user /usr/bin/tccutil reset Camera "$bid" >/dev/null 2>&1
       as_user /usr/bin/tccutil reset Microphone "$bid" >/dev/null 2>&1
       restart_av
@@ -1035,51 +1109,57 @@ run_fix() {
       FIX_MSG="**${name}'s camera and microphone access was reset.**<br><br>When macOS asks if ${name} can use the camera and microphone, choose **Allow**."
       ;;
     ScreenSharing)
-      quit_app "$bid" "$proc"
+      quit_app "$bid" "$proc" "$app_path"
       as_user /usr/bin/tccutil reset ScreenCapture "$bid" >/dev/null 2>&1
       as_user /usr/bin/open -b "$bid" >/dev/null 2>&1
       FIX_MSG="**${name}'s screen sharing access was reset.**<br><br>Share your screen again. When macOS asks, turn ${name} on in System Settings > Privacy & Security > Screen & System Audio Recording."
       ;;
     ClearCache)
-      quit_app "$bid" "$proc"
+      quit_app "$bid" "$proc" "$app_path"
       n="$(clear_paths "$i")" || return 1
       as_user /usr/bin/open -b "$bid" >/dev/null 2>&1
-      FIX_MSG="**${name} was cleaned out and restarted.**<br><br>Its cache is cleared (${n} folders). Your files and settings weren't touched, but you may need to sign in again."
+      if (( n == 0 )); then
+        FIX_MSG="**${name} was restarted.**<br><br>There was no cache to clear."
+      else
+        FIX_MSG="**${name} was cleaned out and restarted.**<br><br>${n} cache folders cleared. Your documents weren't touched, but you may need to sign in again."
+      fi
       ;;
     Reinstall)
       [[ -n "$trigger" ]] || return 1
-      run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" >/dev/null 2>&1
-      [[ -d "$app_path" ]] || return 1
+      install_ok "$trigger" "$app_path" || return 1
       FIX_MSG="**${name} was reinstalled.**<br><br>Open it again and sign in if asked."
       ;;
     PrivacyCheck|MacPrivacy)
-      [[ "$fix" == PrivacyCheck ]] && quit_app "$bid" "$proc"
+      [[ "$fix" == PrivacyCheck ]] && quit_app "$bid" "$proc" "$app_path"
       privacy_check "$bid" "$name"
       [[ "$fix" == PrivacyCheck ]] && as_user /usr/bin/open "$app_path" >/dev/null 2>&1
       FIX_MSG="**Here's what I checked${name:+ for ${name}}:**<br><br>${PRIVACY_LINES}"
       [[ "$fix" == PrivacyCheck ]] && FIX_MSG+="<br><br>When macOS asks if ${name} can use the camera or microphone, choose **Allow**."
       ;;
     Relaunch)
-      quit_app "$bid" "$proc"
+      quit_app "$bid" "$proc" "$app_path"
       as_user /usr/bin/open "$app_path" >/dev/null 2>&1 || return 1
       FIX_MSG="**${name} was quit and reopened.**<br><br>Try again."
       ;;
     ClearCacheCookies)
-      quit_app "$bid" "$proc"
+      quit_app "$bid" "$proc" "$app_path"
       n="$(clear_rels "Library/Caches/$bid" "Library/HTTPStorages/$bid" "Library/WebKit/$bid" \
         "Library/Cookies/$bid.binarycookies" "Library/Containers/$bid/Data/Library/Caches" \
         "Library/Containers/$bid/Data/Library/Cookies")" || return 1
       as_user /usr/bin/open "$app_path" >/dev/null 2>&1
-      FIX_MSG="**${name}'s cache and cookies were cleared.**<br><br>${n} items removed. Your files weren't touched, but you may need to sign in again."
+      if (( n == 0 )); then
+        FIX_MSG="**${name} was restarted.**<br><br>There was no cache or cookies to clear."
+      else
+        FIX_MSG="**${name}'s cache and cookies were cleared.**<br><br>${n} items removed. Your documents weren't touched, but you may need to sign in again."
+      fi
       ;;
     Update)
       if [[ -e "$app_path/Contents/_MASReceipt/receipt" ]]; then
         as_user /usr/bin/open "macappstore://showUpdatesPage" >/dev/null 2>&1
         FIX_MSG="**${name} comes from the App Store.**<br><br>I've opened App Store updates. Click **Update** next to ${name} if it's there."
       elif [[ -n "$trigger" ]]; then
-        quit_app "$bid" "$proc"
-        n="$(run_cmd "$INSTALL_TIMEOUT" "${(q)JAMF_BINARY} policy -event ${(q)trigger}" 2>&1)"
-        [[ "$n" != *"No policies were found"* && -d "$app_path" ]] || return 1
+        quit_app "$bid" "$proc" "$app_path"
+        install_ok "$trigger" "$app_path" || return 1
         FIX_MSG="**${name} was updated.**<br><br>Open it again and sign in if asked."
       else
         log "Self Service: no install policy for ${bid}"
@@ -1092,12 +1172,14 @@ run_fix() {
       ;;
     Network)
       /usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder 2>/dev/null
-      n="$(/usr/sbin/networksetup -listallhardwareports | /usr/bin/awk '/Wi-Fi|AirPort/{getline; print $2; exit}')"
-      [[ -n "$n" ]] && /usr/sbin/ipconfig set "$n" DHCP 2>/dev/null
+      # Renew only interfaces that already use DHCP (a static setup is left alone)
+      for n in $(/usr/sbin/networksetup -listallhardwareports | /usr/bin/awk '/^Device:/{print $2}'); do
+        /usr/sbin/ipconfig getpacket "$n" >/dev/null 2>&1 && /usr/sbin/ipconfig set "$n" DHCP 2>/dev/null
+      done
       FIX_MSG="**Network settings were refreshed.**<br><br>Try the website or VPN again. If it still won't connect, turn Wi-Fi off and on."
       ;;
     Printing)
-      /usr/bin/cancel -a - 2>/dev/null
+      /usr/bin/cancel -u "$CONSOLE_USER" 2>/dev/null
       /usr/bin/lpstat -p 2>/dev/null | /usr/bin/awk '/disabled/{print $2}' | while read -r n; do /usr/sbin/cupsenable "$n"; done
       /bin/launchctl kickstart -k system/org.cups.cupsd 2>/dev/null
       FIX_MSG="**Stuck print jobs were cleared and printing was restarted.**<br><br>Print your document again."
@@ -1105,9 +1187,9 @@ run_fix() {
     custom:*)
       n="${fix#custom:}"
       cmd="$(ss "$i" "CustomFixes.$n.Command")"; asuser="$(ss "$i" "CustomFixes.$n.RunAsUser" false)"
-      [[ "$(ss "$i" "CustomFixes.$n.QuitFirst" false)" == "true" ]] && quit_app "$bid" "$proc"
+      [[ "$(ss "$i" "CustomFixes.$n.QuitFirst" false)" == "true" ]] && quit_app "$bid" "$proc" "$app_path"
       if [[ "$asuser" == "true" ]]; then
-        as_user /bin/zsh -f -c "$cmd" </dev/null >/dev/null 2>&1 || return 1
+        run_cmd "$INSTALL_TIMEOUT" "/bin/launchctl asuser ${(q)CONSOLE_UID} /usr/bin/sudo -u ${(q)CONSOLE_USER} /bin/zsh -f -c ${(q)cmd}" >/dev/null 2>&1 || return 1
       else
         run_cmd "$INSTALL_TIMEOUT" "$cmd" >/dev/null 2>&1 || return 1
       fi
@@ -1247,12 +1329,12 @@ if [[ -n "$SELF_SERVICE" ]]; then
     log "Self Service troubleshooter is off: set APP_REPORTS_SELF_SERVICE (or AppReportsSelfService in the profile) to on"
     exit 0
   fi
-  log "Self Service troubleshooter opened as $PERSONA_NAME"
+  log "A.S.H. $ASH_VERSION: Self Service troubleshooter opened as $PERSONA_NAME"
   self_service
   exit $?
 fi
 
-log "Checking $APP_COUNT required app(s) from the $APPS_FROM list as $PERSONA_NAME"
+log "A.S.H. $ASH_VERSION: checking $APP_COUNT required app(s) from the $APPS_FROM list as $PERSONA_NAME"
 for (( i = 0; i < APP_COUNT; i++ )); do
   heal_app "$i"
 done

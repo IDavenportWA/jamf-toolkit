@@ -80,10 +80,10 @@
           <array>
             <dict>
               <key>Label</key><string>tunnel not running</string>
-              <key>Command</key><string>/usr/bin/pgrep -xq ZscalerTunnel</string>
+              <key>Command</key><string>/usr/bin/pgrep -U 0 -xq ZscalerTunnel</string>
             </dict>
           </array>
-          <key>RestartCommand</key><string>/usr/bin/open -a /Applications/Zscaler/Zscaler.app</string>
+          <key>RestartCommand</key><string>/bin/launchctl asuser "$(/usr/bin/stat -f %u /dev/console)" /usr/bin/open -a /Applications/Zscaler/Zscaler.app</string>
           <key>InstallTrigger</key><string>install-zscaler</string>
           <key>PromptBeforeReinstall</key><true/>
         </dict>
@@ -113,7 +113,7 @@
           <key>Name</key><string>Okta Verify (FastPass)</string>
           <key>Path</key><string>/Applications/Okta Verify.app</string>
           <key>ProcessName</key><string>Okta Verify</string>
-          <key>RestartCommand</key><string>/usr/bin/open -a "/Applications/Okta Verify.app"</string>
+          <key>RestartCommand</key><string>/bin/launchctl asuser "$(/usr/bin/stat -f %u /dev/console)" /usr/bin/open -a "/Applications/Okta Verify.app"</string>
           <key>InstallTrigger</key><string>install-okta-verify</string>
         </dict>
         <dict>

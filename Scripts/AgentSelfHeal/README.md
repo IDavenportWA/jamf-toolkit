@@ -2,11 +2,15 @@
 
 <p align="center"><b>A.S.H.</b> uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
 
+<p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=ash-v*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
+
 **Keeps the apps a Mac must have (EDR, VPN, DLP, MDM agents) installed, running and current, and only opens a ticket once the automation has run out of moves.**
 
 A security agent that is installed but stopped, unlicensed or two versions behind still looks fine in a software inventory report. A.S.H. (Agent Self-Heal) checks what actually matters, repairs what it can on its own, tells the user in plain words, and hands the rest to the service desk with the details already filled in. It came out of compliance work that took a fleet from 82% to 98% compliant.
 
 Everything is set in one configuration profile, the way [App Auto-Patch](https://github.com/App-Auto-Patch/App-Auto-Patch) is configured: which apps are required, how to check and repair each one, how long users can put a reinstall off, the compliance deadline, and who the user hears from.
+
+**Download:** the [latest release](https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true) has the script, the example profile and the Extension Attributes. What changed in each version is in the [changelog](CHANGELOG.md).
 
 <p align="center"><img src="images/overdue-blurscreen.png" alt="Overdue pop-up over a blurred screen" width="760"></p>
 
@@ -114,7 +118,7 @@ Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `In
 |---|---|
 | `Name` | Shown to the user and in the escalation |
 | `Path` | Must exist, or the app is "not installed". Its `.app` also supplies the icon |
-| `ProcessName` | Optional. Must be running (`pgrep -x`) |
+| `ProcessName` | Optional. Must be running, as root or from inside `Path` (a renamed copy a user starts doesn't count) |
 | `Checks` | Optional. Array of `{Label, Command}`; a command that exits non-zero reports its label |
 | `VersionCommand` | Optional. Prints the version; otherwise it is read from the app's Info.plist |
 | `MinimumVersion` | Optional |
@@ -164,6 +168,7 @@ Off by default. See [Users can report an app too](#users-can-report-an-app-too-o
 | `AppReportsSelfService` | `false` | The app picker opens when run from Self Service (`$5 = selfservice`) |
 | `AppReportsEverywhere` | `false` | Also a **Report an app** button on every pop-up; turns on the one above |
 | `SelfServiceTrigger` | `ash-report` | Custom trigger of the Self Service policy, for the Report an app button |
+| `SelfServiceTimeoutSeconds` | `600` | A Self Service window nobody answers closes after this, so the policy never hangs |
 | `AppReportsBrowse` | `true` | A **Browse** button for apps that aren't on the list |
 | `BrowseInstallTrigger` | | Jamf trigger for updating a browsed app; `{bundleid}` is filled in. Blank = Update tells the user to contact IT (App Store apps always open App Store updates) |
 | `MagicReboot` | `true` | Magic reboot on every list |
