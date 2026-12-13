@@ -29,6 +29,8 @@ A.S.H. uses **W.R.E.N.C.H.** to troubleshoot: Watches, Repairs, Enforces, Nudges
 | ASHhealth EA (the repair queue) | [ExtensionAttributes/ASHhealth](ExtensionAttributes/ASHhealth) |
 | ASHstats EAs (last run, repairs, deferrals) | [ExtensionAttributes/ASHstats](ExtensionAttributes/ASHstats) |
 | Example profile (Davenport Labs) | [ConfigProfiles/ASH](ConfigProfiles/ASH) |
+| Fix-rate report from the issue log | [Scripts/AgentSelfHeal/tools](Scripts/AgentSelfHeal/tools) |
+| Scenario tests (run in CI) | [Scripts/AgentSelfHeal/tests](Scripts/AgentSelfHeal/tests) |
 
 ---
 

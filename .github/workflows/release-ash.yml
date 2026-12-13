@@ -1,6 +1,6 @@
 # Publishes an A.S.H. release when a tag like ash-v1.3.1 is pushed.
-# The tag must match ASH_VERSION in the script and have a CHANGELOG section,
-# or nothing is published.
+# The tests must pass, and the tag must match ASH_VERSION in the script and
+# have a CHANGELOG section, or nothing is published.
 name: Release A.S.H.
 
 on:
@@ -11,7 +11,17 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: A.S.H. tests must pass before anything is published
+        run: zsh Scripts/AgentSelfHeal/tests/run-tests.sh
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,11 +48,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#ash-v}"
+          # The script ships with its version in the name (AgentSelfHeal-1.6.0.sh)
+          cp Scripts/AgentSelfHeal/AgentSelfHeal.sh "AgentSelfHeal-${v}.sh"
           gh release create "$GITHUB_REF_NAME" --title "A.S.H. ${v}" --notes-file notes.md \
-            Scripts/AgentSelfHeal/AgentSelfHeal.sh \
+            "AgentSelfHeal-${v}.sh" \
             ConfigProfiles/ASH/ASH-DavenportLabs.example.mobileconfig \
             Scripts/AgentSelfHeal/com.github.idavenportwa.agentselfheal.example.plist \
             ExtensionAttributes/ASHhealth/ASHhealth.sh \
             ExtensionAttributes/ASHstats/ASHstatsLastRun.sh \
             ExtensionAttributes/ASHstats/ASHstatsRepairs.sh \
-            ExtensionAttributes/ASHstats/ASHstatsDeferrals.sh
+            ExtensionAttributes/ASHstats/ASHstatsDeferrals.sh \
+            Scripts/AgentSelfHeal/tools/ash-report.py

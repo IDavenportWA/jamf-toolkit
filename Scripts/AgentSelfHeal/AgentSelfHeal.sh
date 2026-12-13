@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.5.0
+#                   Version : 1.6.0
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -31,6 +31,10 @@
 #          what it can on the Mac, but skips checks marked NeedsNetwork and
 #          reinstalls, doesn't count a failed run or start the compliance
 #          clock, and queues escalations for the next run that's online.
+#   1.6.0: The send queue is locked, so two runs at once can't lose a
+#          message. A Self Service scan that gets back online halfway checks
+#          the apps whose internet checks were skipped. ash-report turns the
+#          issue log into fix rates; scenario tests run in CI.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -76,7 +80,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 autoload -Uz is-at-least
 
 SCRIPT_NAME="AgentSelfHeal"
-ASH_VERSION="1.5.0"
+ASH_VERSION="1.6.0"
 DOMAIN="com.github.idavenportwa.agentselfheal"
 LOG_FILE="/var/log/${SCRIPT_NAME}.log"
 STATE_DIR="/Library/Management/${SCRIPT_NAME}"
@@ -333,6 +337,7 @@ KEYWORD_FILE="$(pref KeywordCatalogPath)"
 OFFLINE_MODE="$(pref OfflineMode true)"
 QUEUE_FILE="${STATE_DIR}/queue.tsv"
 QUEUE_MAX=50
+QUEUE_WAIT=15      # seconds to wait for another run to finish with the queue
 ICON_CACHE="${STATE_DIR}/persona-icon"
 is_on "$APP_REPORTS_EVERYWHERE" && APP_REPORTS_SELF_SERVICE="on"
 REMINDER_HOURS="$(pref OverdueReminderHours 24)"
@@ -416,27 +421,61 @@ post_json() {
     -d "$2" --url "$1" </dev/null >/dev/null 2>&1
 }
 
-# queue_add <escalation|issue> <json> - send it on the next online run
+# queue_lock [seconds] / queue_unlock - one run at a time edits the queue
+# (the daily run and a Self Service run can overlap). Waits up to QUEUE_WAIT.
+# The lock is closed on exec, so curl and other children never hold it, and
+# it dies with the run. The lock file is root-only, so a user can't hold it.
+QUEUE_FD=""
+queue_lock() {
+  /bin/mkdir -p "$STATE_DIR"
+  [[ -f "${QUEUE_FILE}.lock" ]] || ( umask 077; : >> "${QUEUE_FILE}.lock" ) 2>/dev/null
+  /bin/chmod 600 "${QUEUE_FILE}.lock" 2>/dev/null
+  zmodload -F zsh/system b:zsystem 2>/dev/null || return 1
+  zsystem flock -t "${1:-$QUEUE_WAIT}" -f QUEUE_FD "${QUEUE_FILE}.lock" 2>/dev/null
+}
+queue_unlock() { [[ -n "$QUEUE_FD" ]] && exec {QUEUE_FD}>&-; QUEUE_FD=""; return 0; }
+
+# queue_add <escalation|issue> <json> - send it on the next online run.
+# The queue holds serial numbers, so its files are created root-only.
 queue_add() {
   [[ -n "$DRY_RUN" ]] && { log "dryrun: would queue the $1 for when this Mac is online"; return 0; }
-  /bin/mkdir -p "$STATE_DIR"
+  local locked="" um="$(umask)"
+  queue_lock && locked=1
+  umask 077
+  # One short append, safe even without the lock: queue_send renames the
+  # file before it reads, so a line added meanwhile starts a new file
   print -r -- "${1}"$'\t'"${2}" >> "$QUEUE_FILE"
-  /bin/chmod 600 "$QUEUE_FILE"
   # Escalations are kept (their state says they were sent); only the newest
-  # QUEUE_MAX issue-log lines are
-  if (( $(/usr/bin/grep -c '^issue' "$QUEUE_FILE") > QUEUE_MAX )); then
+  # QUEUE_MAX issue-log lines are. Trimmed only under the lock.
+  if [[ -n "$locked" ]] && (( $(/usr/bin/grep -c '^issue' "$QUEUE_FILE") > QUEUE_MAX )); then
     /usr/bin/awk -F'\t' -v max="$QUEUE_MAX" 'NR == FNR { if ($1 == "issue") n++; next }
       $1 != "issue" || ++seen > n - max' "$QUEUE_FILE" "$QUEUE_FILE" > "${QUEUE_FILE}.new" \
       && /bin/mv "${QUEUE_FILE}.new" "$QUEUE_FILE"
   fi
+  umask "$um"
+  queue_unlock
 }
 
 # queue_send - online again: post what waited, keep what still fails, drop
-# what has no webhook any more. After one failure the rest just waits, so a
-# hung webhook can't hold up the run.
+# what has no webhook any more. After one failure, or a minute of posting,
+# the rest waits for the next run, so a slow webhook can't hold up the run.
+# If another run is already sending, this one leaves it to that run without
+# waiting. Delivery is at least once: a run stopped halfway can resend.
 queue_send() {
-  [[ -z "$NO_INTERNET" && -z "$DRY_RUN" && -s "$QUEUE_FILE" ]] || return 0
-  local kind json url keep=() sent=0 down=""
+  local sending="${QUEUE_FILE}.sending"
+  [[ -z "$NO_INTERNET" && -z "$DRY_RUN" ]] || return 0
+  [[ -s "$QUEUE_FILE" || -s "$sending" || -s "${sending}.new" ]] || return 0
+  queue_lock 0 || { log "Queue in use by another run, it will send it"; return 0; }
+  local kind json url keep=() sent=0 down="" t0=$SECONDS um="$(umask)"
+  umask 077
+  # Renamed first, so a line added meanwhile starts a new queue file. A
+  # .sending file left by a run that stopped halfway is sent too.
+  if [[ -s "${sending}.new" ]]; then   # left by a run that stopped halfway
+    /bin/cat "${sending}.new" >> "$sending" && /bin/rm -f "${sending}.new"
+  fi
+  if [[ -s "$QUEUE_FILE" ]] && /bin/mv "$QUEUE_FILE" "${sending}.new"; then
+    /bin/cat "${sending}.new" >> "$sending" && /bin/rm -f "${sending}.new"
+  fi
   while IFS=$'\t' read -r kind json; do
     case "$kind" in
       escalation) url="$WEBHOOK_URL" ;;
@@ -444,14 +483,16 @@ queue_send() {
       *)          continue ;;
     esac
     [[ "$url" == https://* ]] || continue
+    (( SECONDS - t0 > 60 )) && down=1
     if [[ -z "$down" ]] && post_json "$url" "$json"; then (( sent++ ))
     else down=1; keep+=("${kind}"$'\t'"${json}"); fi
-  done < "$QUEUE_FILE"
-  if (( ${#keep} )); then
-    print -rl -- "${keep[@]}" > "${QUEUE_FILE}.new" && /bin/mv "${QUEUE_FILE}.new" "$QUEUE_FILE"
-  else
-    /bin/rm -f "$QUEUE_FILE"
+  done < "$sending"
+  # What didn't go out goes back in the queue; only then is .sending removed
+  if (( ! ${#keep} )) || print -rl -- "${keep[@]}" >> "$QUEUE_FILE"; then
+    /bin/rm -f "$sending"
   fi
+  umask "$um"
+  queue_unlock
   (( sent )) && log "Sent ${sent} message(s) queued while this Mac was offline"
   return 0
 }
@@ -856,7 +897,7 @@ all_clear() {
 
 heal_app() {
   local i="$1" name id problems found restart trigger ask left failures rc
-  local since day limit last held="" jamf_wait=""
+  local since day limit last held="" jamf_wait="" escalated=""
   name="$(app "$i" Name "App $((i + 1))")"
   id="$(app_id "$i")"
 
@@ -962,9 +1003,6 @@ heal_app() {
     failures=$(( failures + 1 ))
     state_set "${id}.FailedRuns" -int "$failures"
   fi
-  if [[ -n "$NO_INTERNET" || -n "$jamf_wait" ]]; then issue_end offline "" false
-  elif [[ -n "$held" ]]; then issue_end deferred "" false
-  else issue_end still_broken "" false; fi
   day=$(( (NOW - since) / 86400 + 1 ))
   limit="$(app_limit "$i")"
   log "$name still unhealthy ($failures/$MAX_FAILURES failed runs, day $day of $limit${OFFLINE:+, offline}): $problems"
@@ -972,7 +1010,7 @@ heal_app() {
   if (( limit > 0 && day > limit )); then
     # Overdue: escalate once more, and remind the user on a slower clock
     if [[ "$(state_get "${id}.OverdueEscalated" 0)" != "1" ]] && escalate "$name" "$problems" "$failures" "$day" true; then
-      state_set "${id}.OverdueEscalated" -bool true
+      state_set "${id}.OverdueEscalated" -bool true; escalated=1
     fi
     last="$(state_get "${id}.LastOverdueNotice" 0)"
     # An hour of slack, so a daily run that drifts earlier still reminds daily
@@ -983,7 +1021,7 @@ heal_app() {
     fi
   elif (( failures >= MAX_FAILURES )); then
     if [[ "$(state_get "${id}.Escalated" 0)" != "1" ]] && escalate "$name" "$problems" "$failures" "$day" false; then
-      state_set "${id}.Escalated" -bool true
+      state_set "${id}.Escalated" -bool true; escalated=1
     fi
     if [[ "$(state_get "${id}.Notified" 0)" != "1" || -n "$SS_ALL_APPS" ]]; then
       report "$i" "$name" error "Day $day of $limit"
@@ -995,6 +1033,11 @@ heal_app() {
     report "$i" "$name" error "Day $day of $limit"
     report_broken+=("$name")
   fi
+  # Offline wins: that run didn't count, even if a queued escalation went out
+  if [[ -n "$NO_INTERNET" || -n "$jamf_wait" ]]; then issue_end offline "" false
+  elif [[ -n "$escalated" ]]; then issue_end escalated "" false
+  elif [[ -n "$held" ]]; then issue_end deferred "" false
+  else issue_end still_broken "" false; fi
 }
 
 ################################################################################
@@ -2984,7 +3027,7 @@ typed_issue() {
 # attention is listed. Returns 10 if the user wants to report an app.
 scan_mac() {
   local all=() ids=() titles=() probs=() k t p n total rc frc fixed=0 left=() needs=() hints=() msg restart_due="" i
-  local CARD_PAD=0 offline_note=""
+  local CARD_PAD=0 offline_note="" recheck="" late_fixed=() late_left=()
   # The connection first: once it's fixed, the apps can be fixed fully
   all=(mac:Internet)
   for (( i = 0; i < APP_COUNT; i++ )); do all+=("app:$i"); done
@@ -3045,7 +3088,10 @@ scan_mac() {
           if [[ -z "$p" ]]; then issue_step "${ids[k]#mac:}" fixed; issue_end fixed "${ids[k]#mac:}" false
           else issue_step "${ids[k]#mac:}" no_change; issue_end still_broken "" false; fi
           # Back online: the rest of the list gets the full fix
-          [[ "${ids[k]}" == mac:Internet && -z "$p" ]] && { net_check; queue_send; }
+          if [[ "${ids[k]}" == mac:Internet && -z "$p" ]]; then
+            net_check; queue_send
+            [[ -n "$NO_INTERNET" ]] || recheck=1
+          fi
         fi ;;
     esac
     if (( frc == 3 )); then
@@ -3057,15 +3103,42 @@ scan_mac() {
       card_item $(( k - 1 )) fail "Still broken"; left+=("${titles[k]}: ${p}")
     fi
   done
+  # Back online mid-scan: an app that passed only because its internet
+  # checks were skipped gets those checks, and a fix, now
+  if [[ -n "$recheck" ]]; then
+    for (( i = 0; i < APP_COUNT; i++ )); do
+      (( ${ids[(Ie)app:$i]} )) && continue
+      app_needs_net "$i" || continue
+      p="$(app_problems "$i")"; [[ -n "$p" ]] || continue
+      t="$(app "$i" Name "App $(( i + 1 ))")"
+      log "Self Service scan: back online, ${t} needs attention (${p})"
+      progress_say "message: **Back online.** Checking ${t} too..."
+      heal_app "$i"
+      p="$(app_problems "$i")"
+      if [[ -z "$p" ]]; then
+        late_fixed+=("$t"); stat_bump SelfService "$t" "Late$i"
+      else
+        late_left+=("$t"); left+=("${t}: ${p}")
+      fi
+    done
+  fi
   (( fixed )) && [[ -z "$DRY_RUN" && -z "$NO_JAMF" && -x "$JAMF_BINARY" ]] && "$JAMF_BINARY" recon >/dev/null 2>&1
 
-  if (( ${#left} )); then
-    msg="**I fixed ${fixed} of ${n}.** "
-    if has_help; then msg+="Click **Get help** to send ${TEAM_NAME} what's still broken."; else msg+="${TEAM_NAME} can take it from here.$(support_line)"; fi
+  # The list's own items count toward "x of n"; apps checked once back
+  # online aren't rows on the card, so they get their own sentence
+  if (( ${#left} > ${#late_left} )); then
+    msg="**I fixed ${fixed} of ${n}.**"
   elif (( ${#needs} )); then
     msg="**Almost done.** ${(j:. :)hints}."
+  elif (( ${#late_left} )); then
+    msg="**I fixed what was on the list.**"
   else
     msg="**All fixed.** Thanks for checking."
+  fi
+  (( ${#late_fixed} )) && msg+="<br><br>Once you were back online I also fixed ${(j:, :)late_fixed}."
+  (( ${#late_left} )) && msg+="<br><br>Once you were back online I found ${(j:, :)late_left} broken too, and couldn't fix $( (( ${#late_left} > 1 )) && print them || print it)."
+  if (( ${#left} )); then
+    if has_help; then msg+=" Click **Get help** to send ${TEAM_NAME} what's still broken."; else msg+=" ${TEAM_NAME} can take it from here.$(support_line)"; fi
   fi
   [[ -n "$restart_due" ]] && msg+="<br><br>Your Mac hasn't restarted in a while: click **Magic reboot** when you're ready."
   progress_say "message: ${msg}"

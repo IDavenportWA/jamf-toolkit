@@ -1,0 +1,11 @@
+#!/bin/zsh
+# Stand-in for /usr/local/bin/jamf, copied into the test dir.
+# Logs every call. checkJSSConnection fails while jamf_down exists. The
+# install-zscaler policy repairs the fake Zscaler when zs_fixable exists.
+T="${0:A:h}"
+print -r -- "$*" >> "$T/jamf_calls.log"
+[[ "$1" == checkJSSConnection && -f "$T/jamf_down" ]] && exit 1
+if [[ "$1" == policy && "$3" == install-zscaler && -f "$T/zs_fixable" ]]; then
+  : > "$T/zs_run"; : > "$T/zs_login"; : > "$T/zs_lic"; print 4.6.1 > "$T/zs_ver"
+fi
+exit 0

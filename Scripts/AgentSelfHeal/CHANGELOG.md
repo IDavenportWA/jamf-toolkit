@@ -6,6 +6,24 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-13
+
+### Added
+
+- **`ash-report`** (`tools/ash-report.py`): reads issue logs and prints, per problem, how often it happened, how often it was fixed, the fix that usually works and how often it escalated. Then each fix step's success rate, what nothing fixed, and typed problems that matched no topic (words to add to the catalog). Text, Markdown or JSON. Python 3, no packages.
+- **Scenario tests** (`tests/run-tests.sh`): 73 checks against a test copy of the script and a stand-in `jamf`, covering offline and Jamf-down runs, the send queue, the icon cache, the Self Service scan and the report. They run in CI on macOS, and a release isn't published unless they pass.
+
+### Fixed
+
+- **Two runs at once could lose a queued message.** The daily run and a Self Service run could both rewrite `queue.tsv`. The queue is now locked, and the sending run renames it first, so a line added meanwhile is kept. A run that finds another one sending leaves it to that run straight away instead of waiting. A run that stopped halfway has its messages sent next time (at least once, so a rare duplicate is possible). Sending stops after a minute, so a slow webhook can't hold up a run.
+- The queue and its lock file are created root-only. They hold serial numbers, and a lock file other users could open would let them block sending.
+- Automatic escalations are logged with the `escalated` outcome (they were logged as `still_broken`), so the report counts them.
+- **Back online in the middle of a Self Service scan, some apps weren't checked.** An app that passed the first look only because its `NeedsNetwork` checks were skipped is now checked, and fixed, once the Wi-Fi fix brings the Mac back online. The final message names it separately, so the "fixed x of n" count matches the list.
+
+### Changed
+
+- Releases attach the script with its version in the name (`AgentSelfHeal-1.6.0.sh`), so the copy uploaded to Jamf says which version it is.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added
@@ -109,7 +127,8 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 - Required apps, repair rules, deferrals and the persona, all from one configuration profile. Ships with a CrowdStrike Falcon default.
 
-[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.5.0...HEAD
+[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.6.0...HEAD
+[1.6.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.5.0...ash-v1.6.0
 [1.5.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.4.0...ash-v1.5.0
 [1.4.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.3.1...ash-v1.4.0
 [1.3.1]: https://github.com/IDavenportWA/jamf-toolkit/releases/tag/ash-v1.3.1

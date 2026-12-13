@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Test profile: two fake security apps whose health is files in the test
+     dir (@T@ is replaced with its path). Zscaler's "not activated" check
+     needs the internet, so it is skipped offline. -->
+<plist version="1.0">
+<dict>
+	<key>Notify</key>
+	<false/>
+	<key>MaxFailures</key>
+	<integer>3</integer>
+	<key>ComplianceDays</key>
+	<integer>14</integer>
+	<key>AppReportsSelfService</key>
+	<true/>
+	<key>WebhookURL</key>
+	<string>https://hooks.example.com/escalate</string>
+	<key>IssueWebhookURL</key>
+	<string>https://hooks.example.com/issues</string>
+	<key>TeamName</key>
+	<string>the Contoso IT team</string>
+	<key>SupportEmail</key>
+	<string>it@contoso.com</string>
+	<key>SupportPhone</key>
+	<string>+1 (555) 010-0100</string>
+	<key>RequiredApps</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>Zscaler</string>
+			<key>Path</key>
+			<string>@T@/zs_ver</string>
+			<key>VersionCommand</key>
+			<string>cat @T@/zs_ver</string>
+			<key>MinimumVersion</key>
+			<string>4.5</string>
+			<key>RestartCommand</key>
+			<string>touch @T@/zs_run</string>
+			<key>InstallTrigger</key>
+			<string>install-zscaler</string>
+			<key>Checks</key>
+			<array>
+				<dict>
+					<key>Label</key>
+					<string>not running</string>
+					<key>Command</key>
+					<string>test -f @T@/zs_run</string>
+				</dict>
+				<dict>
+					<key>Label</key>
+					<string>not activated</string>
+					<key>Command</key>
+					<string>test -f @T@/zs_login</string>
+					<key>NeedsNetwork</key>
+					<true/>
+				</dict>
+				<dict>
+					<key>Label</key>
+					<string>not licensed</string>
+					<key>Command</key>
+					<string>test -f @T@/zs_lic</string>
+				</dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key>
+			<string>CrowdStrike Falcon</string>
+			<key>Path</key>
+			<string>@T@/fa_ver</string>
+			<key>VersionCommand</key>
+			<string>cat @T@/fa_ver</string>
+			<key>MinimumVersion</key>
+			<string>7.20</string>
+			<key>RestartCommand</key>
+			<string>touch @T@/fa_op</string>
+			<key>InstallTrigger</key>
+			<string>install-falcon</string>
+			<key>Checks</key>
+			<array>
+				<dict>
+					<key>Label</key>
+					<string>sensor not operational</string>
+					<key>Command</key>
+					<string>test -f @T@/fa_op</string>
+				</dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

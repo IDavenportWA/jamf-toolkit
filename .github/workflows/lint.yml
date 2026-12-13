@@ -37,3 +37,15 @@ jobs:
 
       - name: Validate configuration profiles
         run: git ls-files '*.mobileconfig' '*.plist' | xargs xmllint --noout
+
+      - name: Python syntax
+        run: git ls-files '*.py' | xargs python3 -m py_compile
+
+  test-ash:
+    # The A.S.H. scenario tests need macOS (plutil, defaults, zsh's flock)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: A.S.H. tests (offline mode, queue, icon cache, Self Service scan, report)
+        run: zsh Scripts/AgentSelfHeal/tests/run-tests.sh

@@ -164,7 +164,14 @@ A Mac on a plane or behind a hotel sign-in page can't pass a connection check or
 | Ticket and chat links | Shown | Phone and email only. **Get help** saves the request |
 | `PersonaIcon` URL | Saved on the Mac, refreshed weekly | The saved copy |
 
-The two are tested separately. With the internet up but Jamf unreachable, escalations still go out straight away and only the Jamf steps wait; with Jamf reachable through a network that blocks `InternetCheckURL`, reinstalls and recon still run. The Self Service scan checks Wi-Fi first, so once that's fixed the rest of the list gets the full repair. An app that was already past `MaxFailures` or overdue still escalates offline, through the queue. `OfflineMode` = `false` turns all of this off.
+The two are tested separately. With the internet up but Jamf unreachable, escalations still go out straight away and only the Jamf steps wait; with Jamf reachable through a network that blocks `InternetCheckURL`, reinstalls and recon still run. The Self Service scan checks Wi-Fi first, so once that's fixed the rest of the list gets the full repair, and an app that passed only because its internet checks were skipped is checked again. An app that was already past `MaxFailures` or overdue still escalates offline, through the queue. `OfflineMode` = `false` turns all of this off.
+
+| | | |
+|---|---|---|
+| <img src="images/offline-scan.png" width="280"> | <img src="images/offline-fixed.png" width="280"> | <img src="images/offline-help.png" width="280"> |
+| The scan says it's offline and lists Wi-Fi first | The connection stays down and the Zscaler reinstall didn't help, so both go to IT. Restart and updates are left to the user | **Get help** saves the request and shows the phone and email |
+
+*Captured from a test run with the Wi-Fi repair turned off, so the Mac stayed offline. Zscaler is a stand-in with simulated checks; the restart and update rows are the real Mac.*
 
 ---
 
@@ -252,7 +259,7 @@ Every repair, scan fix and Self Service ladder writes one line to `/Library/Mana
 | `IssueWebhookURL` | | HTTPS endpoint that gets each line as it's written (Splunk HEC, an Azure Function, a Google Sheet script...) |
 
 ```json
-{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.5.0","source":"selfservice","app":"Microsoft Teams",
+{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.6.0","source":"selfservice","app":"Microsoft Teams",
  "bundleId":"com.microsoft.teams2","appVersion":"26334.2006.5488.1498","symptom":"Teams won't open",
  "typed":"Teams won't open","topic":"WontOpen","offline":false,
  "steps":[{"step":"Relaunch","result":"no_change"},{"step":"ClearCache","result":"no_change"},{"step":"Update","result":"no_change"}],
@@ -260,7 +267,38 @@ Every repair, scan fix and Self Service ladder writes one line to `/Library/Mana
  "os":"27.2.1","model":"MacBookPro18,4","arch":"arm64","device":"b9039df0a3c45a1f"}
 ```
 
-Privacy: no user name, serial or computer name. `device` is a one-way hash of the serial, so repeat problems on one Mac can be grouped without saying which Mac. Typed text is kept (it's what the catalog learns from), but email addresses and long numbers are masked first. `source` is `auto` (automatic repair), `selfservice` or `selfservice-scan`; `outcome` is `fixed`, `still_broken`, `escalated`, `deferred`, `offline` (still broken, but the run was offline so it didn't count), `needs_user`, `restarted` or `cancelled`. `offline` is `true` when the run couldn't reach the internet or Jamf.
+Privacy: no user name, serial or computer name. `device` is a one-way hash of the serial, so repeat problems on one Mac can be grouped without saying which Mac. Typed text is kept (it's what the catalog learns from), but email addresses and long numbers are masked first. `source` is `auto` (automatic repair), `selfservice` or `selfservice-scan`; `outcome` is `fixed`, `still_broken`, `escalated` (IT was sent a message: **Get help** or an automatic escalation), `deferred`, `offline` (still broken, but the run was offline so it didn't count), `needs_user`, `restarted` or `cancelled`. `offline` is `true` when the run couldn't reach the internet or Jamf.
+
+### Fix-rate report
+
+`tools/ash-report.py` reads issue logs, from `IssueWebhookURL` or copied off Macs, and answers what an IT team wants to know: what breaks, what fixes it, and what still needs a person. Python 3, no packages.
+
+```bash
+python3 tools/ash-report.py issues.jsonl                     # text
+python3 tools/ash-report.py issues.jsonl --markdown          # for a wiki page or ticket
+python3 tools/ash-report.py *.jsonl --since 2026-12-01 --json
+```
+
+From the made-up sample log in [`tests/fixtures`](tests/fixtures/issues-sample.jsonl) (not real fleet data), shortened:
+
+```text
+31 issues from 10 Macs, 2026-12-01 to 2026-12-13: 71% fixed, 16% escalated
+
+Problem                                         Seen  Macs  Fixed  Escalated  Offline           Usual fix  Median secs
+Microsoft Teams: won't open                        9     5    89%        11%        0    ClearCache (5/8)           40
+Zoom: camera or mic                                6     5    67%         0%        0  PrivacyCheck (4/4)           20
+Zscaler: not running                               4     3   100%         0%        0       restart (4/4)           12
+
+App                         Step  Tried  Fixed  Rate
+Microsoft Teams       ClearCache      7      5   71%
+Microsoft Teams           Update      2      1   50%
+Microsoft Teams         Relaunch      9      2   22%
+
+Typed problems that matched no topic (add to the catalog)
+- "outlook keeps asking for my password" x2
+```
+
+Each line is one run or one user report, so an app that stays broken for several daily runs counts once per run. Reading it: for Teams, quitting and reopening is tried first but fixes 22%, and clearing the cache fixes 71%. A.S.H. already moves the best fix up on each Mac; the report shows it across the fleet, so the ladder can be reordered for every Mac. The typed list is the next set of keywords to add.
 
 ### Escalation payload (`json`)
 
@@ -279,7 +317,8 @@ Privacy: no user name, serial or computer name. `device` is a one-way hash of th
 - **Check the `falconctl stats` strings against your sensor version** before trusting the result. CrowdStrike has changed that output between releases.
 - **Commands in the profile run as root.** Treat the profile like a script: scope who can edit it in Jamf. Without MDM, a `/Library/Preferences` copy is only read if it is owned by root and not writable by anyone else.
 - The EA and this script share one block of code. CI fails if the two drift apart.
-- Messages waiting for the Mac to come back online are in `/Library/Management/AgentSelfHeal/queue.tsv` (root only).
+- Messages waiting for the Mac to come back online are in `/Library/Management/AgentSelfHeal/queue.tsv` (root only). It is locked while a run edits it, so the daily run and a Self Service run can overlap safely, and delivered at least once (a run stopped halfway can resend a message).
 - State lives in `/Library/Management/AgentSelfHeal/state.plist`; a healthy Mac only stores its last-run time there. Monthly repair and deferral counts feed the [ASHstats](../../ExtensionAttributes/ASHstats) EAs. Log: `/var/log/AgentSelfHeal.log` (root only). Exit `0` = everything healthy or repaired, `1` = something is still broken.
 - Requires [swiftDialog](https://github.com/swiftDialog/swiftDialog) for the pop-ups; without it, repairs and escalation still run.
 - **How it was tested:** on a personal Mac with no CrowdStrike or Defender, so the screenshots use Zoom, Teams, Chrome and Outlook as stand-in required apps (real installed apps, real icons) with simulated health checks and install policies. Covered: healthy, restart fixes, reinstall fixes, deferral and timeout, escalate once, overdue and the daily reminder throttle, hung checks, non-Latin app names, and valid JSON for all three webhook formats. Offline mode was tested with an unreachable `InternetCheckURL` and a stand-in `jamf` that fails `checkJSSConnection`: nothing counted or reinstalled while offline, the queue sent on the next online run, and normal runs unchanged. An independent code review's findings were fixed before release. Pilot it on a test group first.
+- **Tests:** `zsh tests/run-tests.sh` on macOS, no root needed. 73 checks run a test copy of the script (every path in a temp folder, a stand-in `jamf`, dialogs answered by the test): offline and Jamf-down runs, the send queue (trimming, locking, a run stopped halfway), the icon cache, a Self Service scan that gets back online halfway, and the report. They run in CI on every push, and a release isn't published unless they pass.
