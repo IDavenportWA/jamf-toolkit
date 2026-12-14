@@ -259,7 +259,7 @@ Every repair, scan fix and Self Service ladder writes one line to `/Library/Mana
 | `IssueWebhookURL` | | HTTPS endpoint that gets each line as it's written (Splunk HEC, an Azure Function, a Google Sheet script...) |
 
 ```json
-{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.6.0","source":"selfservice","app":"Microsoft Teams",
+{"v":1,"ts":"2026-12-13T13:47:49Z","ash":"1.7.0","source":"selfservice","app":"Microsoft Teams",
  "bundleId":"com.microsoft.teams2","appVersion":"26334.2006.5488.1498","symptom":"Teams won't open",
  "typed":"Teams won't open","topic":"WontOpen","offline":false,
  "steps":[{"step":"Relaunch","result":"no_change"},{"step":"ClearCache","result":"no_change"},{"step":"Update","result":"no_change"}],
@@ -326,7 +326,7 @@ python3 tools/ash-update-jamf.py --apply    # back up the copy in Jamf, then rep
 | **Dry run by default** | Nothing in Jamf changes without `--apply` |
 | **Backup first** | The current script is saved as `ash-backup-<version>-<time>.sh` (owner-only) before it's replaced |
 | **No accidental downgrade** | An older release than the one in Jamf needs `--allow-downgrade` |
-| **Version in the name** | A script named `AgentSelfHeal 1.5.0` becomes `AgentSelfHeal 1.6.0` |
+| **Version in the name** | A script named `AgentSelfHeal 1.6.0` becomes `AgentSelfHeal 1.7.0` |
 
 It needs an API Role and Client with **Read Scripts** and **Update Scripts**, in `JAMF_URL`, `JAMF_CLIENT_ID` and `JAMF_CLIENT_SECRET` (the environment or a `.env` file). `--download-only DIR` fetches and checks the script without touching Jamf. The Macs never download code themselves: a root script that pulls from GitHub on every Mac would run whatever lands in the repo, unreviewed.
 

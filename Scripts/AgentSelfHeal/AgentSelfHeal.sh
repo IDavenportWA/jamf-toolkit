@@ -5,7 +5,7 @@
 #                    Author : Isaac Davenport
 #                   Created : 12-13-2026
 #             Last Modified : 12-13-2026
-#                   Version : 1.6.0
+#                   Version : 1.7.0
 #               Tested with : macOS 27.2
 #
 #   1.0: Initial version. Required apps, repair rules, deferrals and the agent
@@ -35,6 +35,8 @@
 #          message. A Self Service scan that gets back online halfway checks
 #          the apps whose internet checks were skipped. ash-report turns the
 #          issue log into fix rates; scenario tests run in CI.
+#   1.7.0: ash-update-jamf puts the newest release into Jamf Pro, checksum-
+#          checked and dry run by default. How the script runs is unchanged.
 #
 #   Jamf parameters:
 #     $4  (optional) "dryrun" to log every step without changing anything
@@ -80,7 +82,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 autoload -Uz is-at-least
 
 SCRIPT_NAME="AgentSelfHeal"
-ASH_VERSION="1.6.0"
+ASH_VERSION="1.7.0"
 DOMAIN="com.github.idavenportwa.agentselfheal"
 LOG_FILE="/var/log/${SCRIPT_NAME}.log"
 STATE_DIR="/Library/Management/${SCRIPT_NAME}"

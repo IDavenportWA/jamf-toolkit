@@ -6,9 +6,15 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-13
+
 ### Added
 
-- **`ash-update-jamf`** (`tools/ash-update-jamf.py`): updates the A.S.H. script in Jamf Pro to the latest release, from an admin's Mac. It downloads the release's script, checks it against the SHA-256 GitHub records for that file and the version inside it, shows what changes, and with `--apply` saves a backup and replaces the script in Jamf (a version in the script's name is updated too). Dry run by default; no downgrades without `--allow-downgrade`. Macs never pull code themselves. Python 3, no packages, with tests against a fake GitHub and Jamf Pro.
+- **`ash-update-jamf`** (`tools/ash-update-jamf.py`): updates the A.S.H. script in Jamf Pro to the latest release, from an admin's Mac. It downloads the release's script, checks it against the SHA-256 GitHub records for that file and the version inside it, shows what changes, and with `--apply` saves a backup and replaces the script in Jamf (a version in the script's name is updated too). Dry run by default; no downgrades without `--allow-downgrade`. Macs never pull code themselves. Python 3, no packages, with tests against a fake GitHub and Jamf Pro. Attached to each release from this one on.
+
+### Changed
+
+- Nothing in how the script runs. The version goes up so the script, its tag and its release agree.
 
 ## [1.6.0] - 2026-12-13
 
@@ -131,7 +137,8 @@ Each version is a tag (`ash-v1.3.1`) and a [GitHub release](https://github.com/I
 
 - Required apps, repair rules, deferrals and the persona, all from one configuration profile. Ships with a CrowdStrike Falcon default.
 
-[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.6.0...HEAD
+[Unreleased]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.7.0...HEAD
+[1.7.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.6.0...ash-v1.7.0
 [1.6.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.5.0...ash-v1.6.0
 [1.5.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.4.0...ash-v1.5.0
 [1.4.0]: https://github.com/IDavenportWA/jamf-toolkit/compare/ash-v1.3.1...ash-v1.4.0
