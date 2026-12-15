@@ -1,6 +1,6 @@
 <p align="center"><img src="images/ash-banner.png" alt="A.S.H. Agent Self-Heal" width="760"></p>
 
-<p align="center"><b>A.S.H.</b> (Agent Self-Heal) uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
+<p align="center"><b>A.S.H.</b> (Agent Self-Heal) uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atch, <b>R</b>epair, <b>E</b>nforce, <b>N</b>udge, <b>C</b>heck, <b>H</b>eal.</p>
 
 <p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=A.S.H.*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
 
@@ -137,12 +137,12 @@ Every run, for every required app, A.S.H. goes as far down this list as it needs
 
 | | Step | What happens | Settings |
 |---|---|---|---|
-| **W** | **Watches** | Checks each required app: installed, running, every configured check (signed in, licensed, connected...), minimum version. Healthy means done. | `RequiredApps`, `Checks`, `MinimumVersion` |
-| **R** | **Repairs** | Climbs the repair ladder one rung at a time: first a restart (fixes a stopped or wedged agent, costs nothing), then a reinstall through the app's own Jamf install policy (covers missing, outdated and unlicensed agents, because the install policy carries the licence). | `RestartCommand`, `InstallTrigger` |
-| **E** | **Enforces** | The first time an app is seen broken, its compliance clock starts. After `MaxFailures` runs one escalation goes to Slack, Teams or your ticket queue with the serial and the failing checks. Past `ComplianceDays` it's overdue: a second escalation, and the Mac shows as `OVERDUE` for Conditional Access or reporting. | `MaxFailures`, `ComplianceDays`, `WebhookURL` |
-| **N** | **Nudges** | Talks to the user, once per run, in one pop-up: a reinstall prompt with deferrals, "fixed", "couldn't fix" with every support contact, and the red blurred-screen overdue reminder at most once a day. Return and Esc can't dismiss the ones that need reading. With the flags on, users can also report an app themselves. | `PromptBeforeReinstall`, `DeferralLimit`, `OverdueReminderHours`, persona and support keys |
-| **C** | **Checks** | Re-checks after every rung, so nothing is reported as fixed until it passes. Then runs recon, so the [ASHhealth](../../ExtensionAttributes/ASHhealth) and [ASHstats](../../ExtensionAttributes/ASHstats) EAs and their smart groups update straight away. | `CheckTimeoutSeconds` |
-| **H** | **Heals** | A passing app is forgotten: its counters, deferrals and compliance clock are cleared, the repair is counted for the stats EA (tickets avoided), and the user sees a green tick. | |
+| **W** | **Watch** | Checks each required app: installed, running, every configured check (signed in, licensed, connected...), minimum version. Healthy means done. | `RequiredApps`, `Checks`, `MinimumVersion` |
+| **R** | **Repair** | Climbs the repair ladder one rung at a time: first a restart (fixes a stopped or wedged agent, costs nothing), then a reinstall through the app's own Jamf install policy (covers missing, outdated and unlicensed agents, because the install policy carries the licence). | `RestartCommand`, `InstallTrigger` |
+| **E** | **Enforce** | The first time an app is seen broken, its compliance clock starts. After `MaxFailures` runs one escalation goes to Slack, Teams or your ticket queue with the serial and the failing checks. Past `ComplianceDays` it's overdue: a second escalation, and the Mac shows as `OVERDUE` for Conditional Access or reporting. | `MaxFailures`, `ComplianceDays`, `WebhookURL` |
+| **N** | **Nudge** | Talks to the user, once per run, in one pop-up: a reinstall prompt with deferrals, "fixed", "couldn't fix" with every support contact, and the red blurred-screen overdue reminder at most once a day. Return and Esc can't dismiss the ones that need reading. With the flags on, users can also report an app themselves. | `PromptBeforeReinstall`, `DeferralLimit`, `OverdueReminderHours`, persona and support keys |
+| **C** | **Check** | Re-checks after every rung, so nothing is reported as fixed until it passes. Then runs recon, so the [ASHhealth](../../ExtensionAttributes/ASHhealth) and [ASHstats](../../ExtensionAttributes/ASHstats) EAs and their smart groups update straight away. | `CheckTimeoutSeconds` |
+| **H** | **Heal** | A passing app is forgotten: its counters, deferrals and compliance clock are cleared, the repair is counted for the stats EA (tickets avoided), and the user sees a green tick. | |
 
 Every admin-written command runs with a hard timeout (`CheckTimeoutSeconds`, `InstallTimeoutSeconds`), no stdin and no shell startup files, so a hung agent can't hang the policy or the recon that follows it.
 
