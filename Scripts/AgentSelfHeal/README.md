@@ -1,6 +1,6 @@
 <p align="center"><img src="images/ash-banner.png" alt="A.S.H. Agent Self-Heal" width="760"></p>
 
-<p align="center"><b>A.S.H.</b> uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
+<p align="center"><b>A.S.H.</b> (Agent Self-Heal) uses <b>W.R.E.N.C.H.</b> to troubleshoot: <b>W</b>atches, <b>R</b>epairs, <b>E</b>nforces, <b>N</b>udges, <b>C</b>hecks, <b>H</b>eals.</p>
 
 <p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=A.S.H.*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
 

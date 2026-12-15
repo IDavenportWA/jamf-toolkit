@@ -14,7 +14,7 @@ Each tool lives in its own folder with a README covering what it does, its Jamf 
 
 <p align="center"><a href="https://github.com/IDavenportWA/jamf-toolkit/releases?q=ash-v&expanded=true"><img src="https://img.shields.io/github/v/release/IDavenportWA/jamf-toolkit?filter=A.S.H.*&display_name=release&label=latest&color=61D1CB" alt="Latest A.S.H. release"></a> <a href="Scripts/AgentSelfHeal/CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-CHANGELOG.md-555" alt="Changelog"></a></p>
 
-A.S.H. uses **W.R.E.N.C.H.** to troubleshoot: Watches, Repairs, Enforces, Nudges, Checks, Heals. It keeps the apps a Mac must have (EDR, VPN, DLP, identity) installed, running and current, and only opens a ticket once the automation has run out of moves. Users can also report an app themselves from Self Service.
+A.S.H. (Agent Self-Heal) uses **W.R.E.N.C.H.** to troubleshoot: Watches, Repairs, Enforces, Nudges, Checks, Heals. It keeps the apps a Mac must have (EDR, VPN, DLP, identity) installed, running and current, and only opens a ticket once the automation has run out of moves. Users can also report an app themselves from Self Service.
 
 <table>
 <tr>
